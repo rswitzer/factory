@@ -5,7 +5,7 @@ import { appendFileSync } from "node:fs";
 
 // Stories branch from and merge into the default branch, which is the live site (ADR-014).
 export const BASE_BRANCH = process.env.BASE_BRANCH || "main";
-export const PHASES = ["questions", "research", "design", "structure", "plan", "implement"];
+export const PHASES = ["questions", "research", "design", "structure", "plan", "implement", "review"];
 export const MAX_ATTEMPTS = 3;
 export const STATUS_LABELS = [
   "ready",
@@ -38,6 +38,7 @@ export const LABELS = {
   "phase:design": ["c2c3c7", "QRSPI: Design discussion"],
   "phase:structure": ["c2c3c7", "QRSPI: Structure outline"],
   "phase:plan": ["c2c3c7", "QRSPI: Plan"],
+  "phase:review": ["c2c3c7", "Review after Implement (S-54)"],
   "phase:implement": ["c2c3c7", "QRSPI: Implement"],
 };
 

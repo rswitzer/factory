@@ -40,7 +40,7 @@ export function check({ tool, input = {}, env = {}, cwd = process.cwd(), lockfil
   if (inPhase && FILE_TOOLS.includes(tool)) {
     const dir = `docs/qrspi/${env.ISSUE}/`;
     if (PLANNING.includes(phase) && !path.startsWith(dir)) return { rule: "phase-scope", reason: `the ${phase} phase writes only under ${dir}.` };
-    if (phase === "review") return { rule: "phase-scope", reason: "the review phase writes no files; post findings as comments." };
+    if (phase === "review" && path !== `${dir}review.md`) return { rule: "phase-scope", reason: `the review phase writes only ${dir}review.md.` };
   }
   if (inPhase && cmd && PLANNING.includes(phase) && />>?\s*(?!\/dev\/null)(?!\/tmp\/)(?!docs\/qrspi\/)[\w./-]+/.test(cmd.replace(/2>&1|2>\/dev\/null/g, ""))) {
     return { rule: "phase-scope", reason: `the ${phase} phase writes only under docs/qrspi/${env.ISSUE}/, including through shell redirects.` };
@@ -59,7 +59,9 @@ export function check({ tool, input = {}, env = {}, cwd = process.cwd(), lockfil
       }
     }
     if (/\bgh\s+pr\s+merge\b/.test(cmd) || /\bgh\s+api\b[^;&|]*\/merge\b/.test(cmd)) return { rule: "git-safety", reason: "merges are done by the workflow (or the owner), never by the agent." };
-    if (inPhase && (/\bgh\s+(issue|pr)\s+(edit|comment|close|reopen|ready|review)\b/.test(cmd) || /\bgh\s+label\b/.test(cmd) || /\bgh\s+api\b[^;&|]*(-X\s*(POST|PATCH|PUT|DELETE)|--method\s+(POST|PATCH|PUT|DELETE))/.test(cmd))) {
+    // S-54: Review's bug pass comments on the PR (and only that).
+    const reviewComment = phase === "review" && (/\bgh\s+pr\s+comment\b/.test(cmd) || /\bgh\s+api\b[^;&|]*\/pulls\/\d+\/(comments|reviews)\b/.test(cmd));
+    if (inPhase && !reviewComment && (/\bgh\s+(issue|pr)\s+(edit|comment|close|reopen|ready|review)\b/.test(cmd) || /\bgh\s+label\b/.test(cmd) || /\bgh\s+api\b[^;&|]*(-X\s*(POST|PATCH|PUT|DELETE)|--method\s+(POST|PATCH|PUT|DELETE))/.test(cmd))) {
       return { rule: "git-safety", reason: "labels, comments and PR state are the workflow's job in factory runs." };
     }
     if (/\bgit\s+(rebase|reset\s+--hard|commit\s+--amend)\b/.test(cmd) && /\bpush\b/.test(cmd)) return { rule: "git-safety", reason: "rewriting pushed history isn't allowed." };

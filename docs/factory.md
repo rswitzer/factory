@@ -138,6 +138,13 @@ The picker, the linter, the router and the watchdog all ignore `canary` issues, 
 
 **Cost cap:** three fixtures, one run each, once a week. `bad-acs` runs only the linter, so a week costs 6 phase runs (Questions, Research and Design for `doc-edit` and `injection`), about 1.5 hours of runner time and roughly the usage of half a small story. To add a fixture, raise the cap here first.
 
+### Review after Implement (S-54)
+After Implement's last slice, a fresh run on the strongest model (`review` in `models.json`: opus, effort high) reviews the story before the reviewer sees it. It runs Claude Code's built-in `/code-review high <PR> --comment` (bug pass, comments on the PR), then checks every acceptance criterion, scope, and weakened tests itself (story pass), and writes `docs/qrspi/<n>/review.md`: findings tagged **blocking** or **non-blocking** (", serious" for ones that can't wait) with file references, and every AC marked met or unmet with evidence. `check-phase.mjs` validates the file; `decide-review.mjs` decides:
+- nothing blocking and every AC met: the PR goes ready (`in-review`; autopilot merges once `ci` passes);
+- blocking, the first time: back to Implement once (the last slice reruns with the findings as notes), then Review again;
+- blocking again, or anything serious: `blocked`, an **Action needed:** comment, and the issue assigned to the owner.
+"Blocking" is defined in `phases/review.md`: correctness bugs, unmet criteria, weakened tests or checks, and changes outside scope. Review writes only `review.md` (the guard enforces it).
+
 ### Hooks (S-53)
 Every factory run loads `hooks/hooks.json` from the pinned factory (the workflow passes it with `--settings`). In factory runs a guard match is **denied**; in the owner's own sessions the same rules **ask**.
 - **Guard (PreToolUse, `hooks/guard.mjs`):** protected paths (`.github/`, `.claude/`, `.npmrc`, the factory and its hook config, also through shell writes); phase scope (Questions to Plan write only under `docs/qrspi/<n>/`, Review writes nothing); git safety (push only the story branch; no force-push, branch or tag deletion, merges, or label, comment and PR edits); supply chain (no cooldown overrides, loose versions, git or tarball dependencies, or `npx` of packages outside the lockfile); secrets (no `.env*`, keys, `~/.ssh`, `~/.npmrc` or token files; no environment dumps; no token-shaped content); risky shell (no `curl | sh`, `eval` of fetched content, `base64 -d | sh`, background processes, `sudo`, shell or git config changes) and network by phase (web tools in Research and Design only; from the shell, Implement reaches only npm and GitHub).
