@@ -69,6 +69,7 @@ jobs:
       notes: ${{ steps.route.outputs.notes }}
       slice: ${{ steps.route.outputs.slice }}
       model: ${{ steps.route.outputs.model }}
+      lane: ${{ steps.route.outputs.lane }}
     steps:
       - name: Check out the factory
         run: |
@@ -115,9 +116,10 @@ jobs:
     if: needs.route.outputs.issue != '' && needs.route.outputs.phase != 'merge'
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    # Serial execution: one phase of one story at a time.
+    # Serial execution: one phase of one story at a time. S-55: Questions and Research of a story
+    # running ahead use their own lane, so they never queue behind (or cancel) the main story's runs.
     concurrency:
-      group: factory
+      group: ${{ needs.route.outputs.lane == 'ahead' && 'factory-ahead' || 'factory' }}
       cancel-in-progress: false
     env:
       ISSUE: ${{ needs.route.outputs.issue }}
@@ -333,6 +335,8 @@ jobs:
           DEFAULT_MODEL: ${{ steps.prep.outputs.default_model }}
           FACTORY_MODEL: ${{ needs.route.outputs.model }}
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          # S-55: turns and tokens for the story's log comment.
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: node "$FACTORY_DIR/scripts/phase.mjs" advance "$ISSUE" "$PHASE" "$ATTEMPT"
 
   # Autopilot (ADR-014): wait for ci on the story PR, then merge it into the base branch.

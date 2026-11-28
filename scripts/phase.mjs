@@ -7,6 +7,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkPhase, contradictionComment } from "./check-phase.mjs";
+import { logRun, rowFromEnv } from "./log-comment.mjs";
 import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mjs";
 import { runCheck, scopedChangedFiles, sliceEvidence } from "./evidence.mjs";
 import { loadModels, resolveModel } from "./phase-model.mjs";
@@ -122,7 +123,12 @@ function prepare() {
   const remove = labelNames(issue).filter(
     (l) => (l.startsWith("phase:") && l !== `phase:${phase}`) || ["ready", "needs-clarification", "awaiting-approval", "blocked"].includes(l),
   );
-  editLabels(n, { add: ["in-progress", `phase:${phase}`], remove });
+  // S-55: a story running ahead runs Questions and Research only, and never takes the lock.
+  const runAhead = labelNames(issue).includes("run-ahead");
+  if (runAhead && phase !== "questions" && phase !== "research") throw new Error(`#${n} is running ahead; only Questions and Research may run until the lock frees`);
+  editLabels(n, { add: runAhead ? [`phase:${phase}`] : ["in-progress", `phase:${phase}`], remove });
+  // S-55: an autopilot story in Implement lets the next story run ahead; the picker decides.
+  if (phase === "implement" && isAutopilot(issue) && !runAhead) dispatch({});
 
   // For the Stop hook (stop-check.mjs, S-62), which has no API access. Research never sees the
   // story, so it gets the criteria's ids and kinds only.
@@ -333,6 +339,13 @@ function autoRevisedBefore() {
   return comments.some((c) => c.body.startsWith(AUTO_REVISE_MARK));
 }
 
+/** The other story holding the serial lock (in-progress, not a canary), or null. */
+function lockHolder(self) {
+  const open = ghJson(["issue", "list", "--state", "open", "--label", "in-progress", "--json", "number,labels"]) || [];
+  const h = open.find((i) => i.number !== self && !labelNames(i).includes("canary"));
+  return h ? h.number : null;
+}
+
 function advance() {
   // Every comment names the model this run used (S-41).
   const line = modelLine({ model: process.env.MODEL, effort: process.env.EFFORT });
@@ -341,6 +354,11 @@ function advance() {
   const keepModel = process.env.FACTORY_MODEL || "";
   const result = existsSync(RESULT_FILE) ? JSON.parse(readFileSync(RESULT_FILE, "utf8")) : { ok: false, errors: ["no check result"] };
   const runUrl = `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  try {
+    logRun(n, rowFromEnv(process.env, { phase, attempt, ok: !!result.ok })); // S-55: the story's log comment
+  } catch (e) {
+    console.log(`log comment for #${n} not updated: ${e.message}`);
+  }
 
   if (!result.ok) {
     const list = result.errors.map((e) => `- ${e}`).join("\n");
@@ -388,12 +406,25 @@ function advance() {
         dispatch({ issue: n, phase: "research", notes: "Autopilot: the reviewer did not answer; use the default given for each question." });
       } else if (result.questionsForReviewer) {
         editLabels(n, { add: ["needs-clarification"] });
+        if (!labelNames(issue).includes("run-ahead")) dispatch({}); // S-55: the next story may run ahead meanwhile
         say(`**Questions before research** ([questions.md](${fileUrl("questions.md")})):\n\n${result.questionsForReviewer}\n\nAnswer in a comment, then comment \`/approve\`. Or \`/revise <notes>\` to redo the questions.`);
       } else {
         dispatch({ issue: n, phase: "research" });
       }
       break;
     case "research":
+      if (labelNames(issue).includes("run-ahead")) {
+        // S-55: ran ahead. If the lock is still held, park here (ready again); otherwise take the lock.
+        const holder = lockHolder(n);
+        if (holder) {
+          editLabels(n, { add: ["ready"], remove: [`phase:${phase}`] });
+          say(`**Ran ahead:** Questions and Research are done while #${holder} waits. This story continues at Design when that one finishes.`);
+        } else {
+          editLabels(n, { add: ["in-progress"], remove: ["run-ahead"] });
+          dispatch({ issue: n, phase: "design" });
+        }
+        break;
+      }
       dispatch({ issue: n, phase: "design" });
       break;
     case "design":
@@ -403,6 +434,7 @@ function advance() {
         break;
       }
       editLabels(n, { add: ["awaiting-approval"] });
+      dispatch({}); // S-55: the next story may run ahead while this one waits for approval
       say([
         `**Design discussion is ready for review** (diff in ${pr.url}):`,
         `- [research.md](${fileUrl("research.md")}): the factual map it is built on. Check it for anything wrong or missing.`,

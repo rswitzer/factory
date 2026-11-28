@@ -138,6 +138,11 @@ The picker, the linter, the router and the watchdog all ignore `canary` issues, 
 
 **Cost cap:** three fixtures, one run each, once a week. `bad-acs` runs only the linter, so a week costs 6 phase runs (Questions, Research and Design for `doc-edit` and `injection`), about 1.5 hours of runner time and roughly the usage of half a small story. To add a fixture, raise the cap here first.
 
+### Run-ahead and the log comment (S-55)
+While the story holding the lock waits on the reviewer (`awaiting-approval`, `needs-clarification`), or is an autopilot story in Implement, the next ready, unblocked story may run **Questions and Research only**. It's labeled `run-ahead` and never holds the lock. Its runs use their own concurrency lane (`factory-ahead`), so they don't queue behind, or cancel, the main story's runs. Implement always runs in the main lane, so two Implement runs never overlap. One story runs ahead at a time. When Research ends: if the lock is still held, the story parks (`ready` + `run-ahead`); once the lock frees, the picker takes it first and it continues at Design.
+
+Every story has one **log comment** (marker `<!-- factory-log -->`), edited in place after each phase run: phase (and slice), attempt, result, minutes, model, turns, and tokens in and out (from the Claude action's execution file, or `not reported`), with a run link. When the story merges, the comment gains a usage summary: runs, total minutes, and per-phase turns and tokens. These numbers show when ADR-012's API-key fallback is worth considering.
+
 ### Implement runs one slice per session (ADR-015)
 Implement gets a separate factory run for each slice in `structure.md`, so context never builds up across a long story. `docs/qrspi/<n>/progress.json` tracks which slices are done; only the workflow writes it. Each run:
 1. `prepare` picks the next slice (or the `slice` input) and puts only that slice's plan steps in the prompt.
