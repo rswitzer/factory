@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { checkPhase, contradictionComment } from "./check-phase.mjs";
 import { logRun, rowFromEnv } from "./log-comment.mjs";
+import { backNotes, decideReview, REVIEW_MARKER } from "./decide-review.mjs";
 import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mjs";
 import { runCheck, scopedChangedFiles, sliceEvidence } from "./evidence.mjs";
 import { loadModels, resolveModel } from "./phase-model.mjs";
@@ -85,6 +86,8 @@ const TOOLS_BY_PHASE = {
   structure: [...TOOLS.base, ...TOOLS.issue],
   plan: [...TOOLS.base, ...TOOLS.issue],
   implement: [...TOOLS.base, ...TOOLS.issue, ...TOOLS.web, ...TOOLS.build, ...TOOLS.subagents],
+  // S-54: reads the PR, runs the built-in /code-review (which comments on the PR), writes review.md.
+  review: [...TOOLS.base, ...TOOLS.issue, ...TOOLS.subagents, "SlashCommand", "Bash(gh pr view:*)", "Bash(gh pr diff:*)", "Bash(gh pr comment:*)", "Bash(gh api:*)"],
 };
 
 /**
@@ -184,7 +187,8 @@ function prepare() {
     .replaceAll("{{ISSUE}}", String(n))
     .replaceAll("{{DIR}}", dir)
     .replaceAll("{{BRANCH}}", branch)
-    .replaceAll("{{BASE}}", base);
+    .replaceAll("{{BASE}}", base)
+    .replaceAll("{{PR}}", phase === "review" ? String(findPr()?.number ?? "the story's PR") : "{{PR}}");
 
   setOutput("branch", branch);
   setOutput("slice", sliceInfo ? sliceInfo.k : "");
@@ -339,6 +343,12 @@ function autoRevisedBefore() {
   return comments.some((c) => c.body.startsWith(AUTO_REVISE_MARK));
 }
 
+/** How many earlier Review runs on this story were blocking (S-54: one fix round, then the owner). */
+function priorBlockingReviews() {
+  const { comments } = ghJson(["issue", "view", String(n), "--json", "comments"]);
+  return comments.filter((c) => (c.body || "").includes(REVIEW_MARKER("blocking"))).length;
+}
+
 /** The other story holding the serial lock (in-progress, not a canary), or null. */
 function lockHolder(self) {
   const open = ghJson(["issue", "list", "--state", "open", "--label", "in-progress", "--json", "number,labels"]) || [];
@@ -462,17 +472,36 @@ function advance() {
         dispatch({ issue: n, phase: "implement", slice: nextSlice(progress) });
         break;
       }
+      // S-54: a fresh Review run looks at the finished story before the reviewer does.
+      dispatch({ issue: n, phase: "review" });
+      break;
+    }
+    case "review": {
+      const prior = priorBlockingReviews();
+      const verdict = decideReview({ reviewMd: readText(`${dir}/review.md`), priorBlocking: prior });
+      const link = `[review.md](${fileUrl("review.md")})`;
+      if (verdict.action === "back") {
+        say(`${REVIEW_MARKER("blocking")}**Review found blocking problems** (${link}); Implement fixes them once:\n${verdict.problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}`);
+        dispatch({ issue: n, phase: "implement", slice: String(readProgress()?.slices || 1), notes: backNotes(verdict.problems) });
+        break;
+      }
+      if (verdict.action === "blocked") {
+        editLabels(n, { add: ["blocked"], remove: [`phase:${phase}`] });
+        gh(["issue", "edit", String(n), "--add-assignee", process.env.GITHUB_REPOSITORY_OWNER || ""]);
+        say(`${REVIEW_MARKER("blocking")}Action needed: @${process.env.GITHUB_REPOSITORY_OWNER}, **Review stopped this story** (${link})${verdict.serious?.length ? " with a serious finding" : prior ? ", blocking again after one fix" : ""}:\n${verdict.problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}\n\nFix it on the branch and comment \`/revise <notes>\`, or close the story.`);
+        break;
+      }
       // Marking the PR ready starts its ci run (ready_for_review); drafts skip ci (S-39).
       gh(["pr", "ready", String(pr.number)]);
       gh(["pr", "edit", String(pr.number), "--title", issue.title]);
       editLabels(pr.number, { add: ["ready-to-merge"], remove: ["do-not-merge", ...pr.labels.filter((l) => l.startsWith("phase:"))] });
       editLabels(n, { add: ["in-review"], remove: ["in-progress", `phase:${phase}`] });
       if (auto) {
-        say(`**Autopilot:** ${pr.url} merges into \`${base}\` once \`ci\` passes. Screenshots are on [this run](${runUrl}).`);
+        say(`**Review passed** (${link}). **Autopilot:** ${pr.url} merges into \`${base}\` once \`ci\` passes. Screenshots are on [this run](${runUrl}).`);
         dispatch({ issue: n, phase: "merge" });
         break;
       }
-      say(`**Ready for review:** ${pr.url}\n\nScreenshots (if the story has any) are attached to [this run](${runUrl}) as the \`screenshots\` artifact.`);
+      say(`**Review passed** (${link}). **Ready for review:** ${pr.url}\n\nScreenshots (if the story has any) are attached to the last Implement run as the \`screenshots\` artifact.`);
       dispatch({}); // start the next story, if one is ready and unblocked
       break;
     }
