@@ -1,0 +1,11 @@
+{
+  "default": { "model": "sonnet" },
+  "questions": { "model": "sonnet" },
+  "research": { "model": "sonnet" },
+  "design": { "model": "opus" },
+  "structure": { "model": "opus" },
+  "plan": { "model": "sonnet" },
+  "implement": { "model": "sonnet" },
+  "review": { "model": "opus", "effort": "high" },
+  "research_subagent": { "model": "haiku" }
+}

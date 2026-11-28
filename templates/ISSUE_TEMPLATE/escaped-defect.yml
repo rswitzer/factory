@@ -1,0 +1,38 @@
+name: Escaped defect
+description: A problem that reached main (or a feature branch) although the factory's checks passed
+title: "Escaped: "
+labels: ["escaped-defect"]
+body:
+  - type: textarea
+    id: found
+    attributes:
+      label: What was found
+      description: What is wrong, where, and how you noticed. Link a page, a run or a screenshot.
+    validations:
+      required: true
+  - type: input
+    id: story
+    attributes:
+      label: Which story shipped it
+      description: "The story issue, e.g. #82"
+    validations:
+      required: true
+  - type: dropdown
+    id: phase
+    attributes:
+      label: Which phase should have caught it
+      options:
+        - questions
+        - research
+        - structure
+        - plan
+        - implement
+        - review
+        - unknowable
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Why it got through, and what check would have caught it.
