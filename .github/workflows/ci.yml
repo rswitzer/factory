@@ -19,17 +19,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - name: Unit tests
         run: node --test "scripts/**/*.test.mjs"
       - name: Phase prompts carry the untrusted-input rule
         run: node scripts/check-prompts.mjs
+      - name: Every action is pinned to a commit
+        run: node scripts/check-pins.mjs
+      - name: Packages are exact and at least 7 days old
+        run: node scripts/check-lockfile-age.mjs
+      # The release binary, checked against its published SHA-256 (pinned without a Docker digest).
       - name: Lint workflows
-        uses: docker://rhysd/actionlint:1.7.7
-        with:
-          args: -color
+        env:
+          ACTIONLINT_VERSION: 1.7.7
+          ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+        run: |
+          f="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfLo "$RUNNER_TEMP/$f" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$f"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color

@@ -54,5 +54,12 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
 4. Add `.claude/factory/project-context.md`: the stack, the design rules, the paths and the doc sites that every phase prompt should know. The factory reads it, and the config, from the project's default branch, so a story can't change its own rules.
 5. Copy `templates/claude-settings.json` to `.claude/settings.json` for the Stop check, and the issue templates to `.github/ISSUE_TEMPLATE/`.
 
+## Supply chain
+The factory holds itself to this, and projects get the checks:
+- **Exact versions and a cooldown.** `.npmrc` has `save-exact=true` and `min-release-age=7`. `scripts/check-lockfile-age.mjs` fails when a dependency isn't an exact version, a locked package doesn't come from the npm registry, or a version is under 7 days old. The only bypass is a Dependabot PR the owner labeled `allow-fresh` (pass `PR_AUTHOR` and `PR_LABELS`).
+- **Pinned actions.** `scripts/check-pins.mjs` fails on any `uses:` that isn't a full commit SHA with a `# vX.Y.Z` comment, or a Docker image without an `@sha256` digest. Tools fetched in a step are checked against their published SHA-256 (see actionlint in `ci.yml`).
+- **Dependabot** (`.github/dependabot.yml`): weekly, `cooldown.default-days: 7`, minor and patch grouped. In a project, it also moves the factory pin forward.
+- Projects run both checks from the pinned factory in their `ci`, the same way as the protected-paths check. Turn on Settings → Actions → "Require actions to be pinned to a full-length commit SHA".
+
 ## Versions
 Semver tags. Projects pin the commit SHA of a tag and move it forward on purpose.
