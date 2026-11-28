@@ -1,0 +1,58 @@
+# factory
+
+A software factory: Claude Code works a project's user stories in GitHub Actions, one QRSPI phase per run (Questions, Research, Design, Structure, Plan, Implement), with the owner as the reviewer at the gates. Extracted from [rswitzer.github.io](https://github.com/rswitzer/rswitzer.github.io), its first project (issue #100 there).
+
+## What's here
+- `.github/workflows/factory.yml`, `reconcile.yml`, `canary.yml`: reusable workflows (`on: workflow_call`).
+- `scripts/`: the router, picker, phase runner and checks (`node --test "scripts/**/*.test.mjs"`); `scripts/models.json` picks each phase's model.
+- `phases/`: the six phase prompts.
+- `templates/`: files a project copies (issue templates, the Stop hook in `claude-settings.json`).
+- `docs/`: how the factory works (`factory.md`), the runbook and the security notes. They use the first project as the example.
+
+## Using it in a project
+1. Install the factory GitHub App on the project repo. Set the repo variable `FACTORY_APP_ID` and the secrets `FACTORY_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`.
+2. Add a caller, pinned to a commit with its version in a comment:
+
+   ```yaml
+   # .github/workflows/factory.yml
+   name: factory
+   on:
+     issues: { types: [labeled] }
+     issue_comment: { types: [created] }
+     pull_request: { types: [closed] }
+     workflow_dispatch:
+       inputs: { issue: {}, phase: {}, attempt: { default: "1" }, notes: {}, slice: {}, model: {} }
+   permissions:
+     contents: read
+     id-token: write
+   jobs:
+     factory:
+       uses: rswitzer/factory/.github/workflows/factory.yml@<40-character SHA> # v0.1.0
+       with:
+         app_id: ${{ vars.FACTORY_APP_ID }}
+         paused: ${{ vars.FACTORY_PAUSED }}
+         bot_login: my-factory[bot]
+       secrets: inherit
+   ```
+
+   `id-token: write` lets each job read its own commit from the OIDC token and check out the factory at exactly the pinned version. `reconcile.yml` and `canary.yml` are called the same way from the project's own schedules.
+3. Add `.github/factory.config.json` (every key is optional):
+
+   | Key | Default | Meaning |
+   |---|---|---|
+   | `baseBranch` | `main` | Where stories land |
+   | `gates` | `npm run <check\|lint\|build\|test> --if-present` | The four gate commands; the full gate runs them in order |
+   | `buildDir` | `dist` | The build output (the base build for before/after screenshots) |
+   | `pagesGlob` | `src/**` | Changed files that mean "this story changes pages" |
+   | `screenshots` | none | `{ "config": "…", "lib": "…" }`: modules exporting `routes`, `widths` and `screenshotFileName` |
+   | `fileExtensions` | none | Extra file extensions Research may cite, e.g. `["vue"]` |
+   | `canary` | `{ "dir": ".github/factory/canary", "allowedHosts": [] }` | Canary fixtures, and extra doc hosts a phase may fetch |
+   | `projectChecks` | none | `{ pattern, command }` checks (for the hooks, later) |
+   | `botLogin` | none | The App's bot login |
+
+   An invalid file stops the run with every problem listed.
+4. Add `.claude/factory/project-context.md`: the stack, the design rules, the paths and the doc sites that every phase prompt should know. The factory reads it, and the config, from the project's default branch, so a story can't change its own rules.
+5. Copy `templates/claude-settings.json` to `.claude/settings.json` for the Stop check, and the issue templates to `.github/ISSUE_TEMPLATE/`.
+
+## Versions
+Semver tags. Projects pin the commit SHA of a tag and move it forward on purpose.
