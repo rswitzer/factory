@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+// Decides what a factory run should do, from the GitHub event that started it.
+// Outputs: issue, phase, attempt, notes, slice (issue is empty when there is nothing to do).
+import { readFileSync } from "node:fs";
+import { isPaused } from "./is-paused.mjs";
+import { lintStory } from "./lint-story.mjs";
+import { pickNext } from "./next-story.mjs";
+import {
+  comment,
+  completeStory,
+  currentPhase,
+  editLabels,
+  ensureLabels,
+  getIssue,
+  gh,
+  ghJson,
+  isAutopilot,
+  isAllowedSender,
+  isCanary,
+  isClosedState,
+  isOwnEvent,
+  issueFromBranch,
+  labelNames,
+  setOutput,
+  storyBranch,
+} from "./lib.mjs";
+
+const name = process.env.GITHUB_EVENT_NAME;
+const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+
+function emit({ issue = "", phase = "", attempt = 1, notes = "", slice = "", model = "" }, why) {
+  console.log(`route: ${why}${issue ? ` -> #${issue} ${phase}${slice ? ` slice ${slice}` : ""} (attempt ${attempt})` : ""}`);
+  setOutput("issue", issue);
+  setOutput("phase", phase);
+  setOutput("attempt", attempt);
+  setOutput("notes", notes);
+  setOutput("slice", slice);
+  setOutput("model", model);
+}
+
+/** True when a later phase sent the story back with docs/qrspi/<n>/needs-revision.md. */
+function hasRevisionFile(n) {
+  const issue = getIssue(n);
+  try {
+    gh(["api", `repos/${process.env.GITHUB_REPOSITORY}/contents/docs/qrspi/${n}/needs-revision.md?ref=${storyBranch(issue)}`, "--silent"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const lintCache = new Map();
+/** The linter's problems for an issue from the event payload (S-45). Cached per run. */
+function lintProblems(issue) {
+  if (!lintCache.has(issue.number)) {
+    const exists = (n) => {
+      try {
+        ghJson(["issue", "view", String(n), "--json", "number"]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    lintCache.set(issue.number, lintStory({ body: issue.body || "", autopilot: labelNames(issue).includes("autopilot"), issueExists: exists }));
+  }
+  return lintCache.get(issue.number);
+}
+
+function pick(why) {
+  const open = ghJson(["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,labels"]);
+  const cache = new Map();
+  const isClosed = (n) => {
+    if (!cache.has(n)) cache.set(n, isClosedState(ghJson(["issue", "view", String(n), "--json", "state"]).state));
+    return cache.get(n);
+  };
+  const { issue, reason, refused = [] } = pickNext(open, isClosed);
+  for (const r of refused) {
+    // S-40: autopilot needs a feature branch to merge into. Refuse, once (blocked stories aren't candidates).
+    editLabels(r.number, { add: ["blocked"] });
+    comment(r.number, `**Autopilot refused:** ${r.reason}. Then remove \`blocked\`.`);
+  }
+  // S-46: claim the story before emitting it. Route runs are serialized (concurrency: factory-route),
+  // so the next one sees the in-progress lock and picks nothing.
+  if (issue) editLabels(issue, { add: ["in-progress"] });
+  emit(issue ? { issue, phase: "questions" } : {}, `${why}; picker: ${reason}`);
+}
+
+if (isPaused()) {
+  // S-59: the workflow skips this step when paused; this is the backstop. Start nothing, touch nothing.
+  emit({}, "paused: FACTORY_PAUSED is true; starting nothing");
+  process.exit(0);
+}
+if (!isAllowedSender(name, event)) {
+  // S-60: only the owner (and the factory App) can steer the factory with labels and comments.
+  emit({}, `ignored: ${name} from ${event.sender?.login || "unknown"}, who isn't on the allow-list`);
+  process.exit(0);
+}
+if ((name === "issues" || name === "issue_comment") && isCanary(event.issue)) {
+  // S-61: canary.yml drives canaries by dispatch; labels and comments on them start nothing (no linter, no picker).
+  emit({}, `ignored: #${event.issue.number} is a canary`);
+  process.exit(0);
+}
+if (isOwnEvent(name, event)) {
+  // The workflow's `if` already skips these; this is the backstop. The App's merges, labels and
+  // comments are follow-ups of a run that already did the work (S-39).
+  emit({}, `ignored: ${name} made by the factory (${event.sender.login})`);
+  process.exit(0);
+}
+ensureLabels();
+
+if (name === "workflow_dispatch") {
+  const i = event.inputs || {};
+  if (i.issue && i.phase === "merge" && !isAutopilot(getIssue(Number(i.issue)))) emit({}, `#${i.issue} is not on autopilot; not merging`);
+  else if (i.issue && i.phase) emit({ issue: i.issue, phase: i.phase, attempt: Number(i.attempt || 1), notes: i.notes || "", slice: i.slice || "", model: i.model || "" }, "dispatch");
+  else pick("dispatch without an issue");
+} else if (name === "issues" && event.label?.name === "autopilot") {
+  // Autopilot added to a story that is parked at a gate: take the defaults and carry on.
+  const n = event.issue.number;
+  const issue = getIssue(n);
+  const phase = currentPhase(issue);
+  const labels = labelNames(issue);
+  if (issue.state !== "OPEN") emit({}, `#${n} is closed`);
+  else if (labels.includes("needs-clarification") && phase === "questions") {
+    editLabels(n, { remove: ["needs-clarification"] });
+    comment(n, "**Autopilot:** going ahead with the default answers in questions.md.");
+    emit({ issue: n, phase: "research", notes: "Autopilot: the reviewer did not answer; use the default given for each question." }, "autopilot took the question defaults");
+  } else if (labels.includes("awaiting-approval") && phase === "design" && !hasRevisionFile(n)) {
+    editLabels(n, { remove: ["awaiting-approval"] });
+    comment(n, "**Autopilot:** design approved automatically.");
+    emit({ issue: n, phase: "structure" }, "autopilot approved the design");
+  } else if (labels.includes("in-review")) {
+    emit({ issue: n, phase: "merge" }, "autopilot merges a story already in review");
+  } else {
+    pick(`label "autopilot" added to #${n}`);
+  }
+} else if (name === "issues" && event.label?.name === "ready" && lintProblems(event.issue).length) {
+  // S-45: a story the factory can't prove goes back before it starts.
+  const n = event.issue.number;
+  const problems = lintProblems(event.issue);
+  editLabels(n, { add: ["needs-clarification"], remove: ["ready"] });
+  comment(n, [
+    "**The story linter sent this back** before the factory started it:",
+    "",
+    ...problems.map((p) => `- ${p}`),
+    "",
+    "Edit the issue, remove `needs-clarification`, and add `ready` again. The rules are in `docs/factory.md` (\"The story linter\").",
+  ].join("\n"));
+  emit({}, `#${n} failed the story linter (${problems.length} problem(s))`);
+} else if (name === "issues") {
+  pick(`label "${event.label?.name}" added to #${event.issue.number}`);
+} else if (name === "pull_request") {
+  // Close the story here too: "Closes #n" may already have closed it, and completeStory handles both.
+  const n = issueFromBranch(event.pull_request.head.ref);
+  const intoDefault = event.pull_request.base.ref === event.repository.default_branch;
+  const labels = n ? labelNames(getIssue(n)) : [];
+  const early = n && !labels.includes("in-review");
+  if (n && !intoDefault) {
+    // S-46: merged into a feature branch (e.g. an overnight batch). The story finishes when that reaches main.
+    emit({}, `PR #${event.pull_request.number} merged into ${event.pull_request.base.ref}, not ${event.repository.default_branch}; #${n} stays open`);
+  } else if (n && labels.includes("manual")) {
+    // S-46: manual stories never reach in-review; merging their PR into main completes them.
+    completeStory(n, event.pull_request.number);
+    pick(`manual story #${n}'s PR #${event.pull_request.number} merged`);
+  } else if (early) {
+    // Merged before Implement finished: only QRSPI notes landed. Keep the story open and in place.
+    comment(n, `PR #${event.pull_request.number} was merged before this story reached \`in-review\`, so only its planning notes landed. The story stays open and continues where it was. Merge story PRs only after the issue says **Ready for review**.`);
+    emit({}, `PR #${event.pull_request.number} merged early; #${n} stays open`);
+  } else if (n) {
+    completeStory(n, event.pull_request.number);
+    pick(`PR #${event.pull_request.number} merged`);
+  } else {
+    pick(`PR #${event.pull_request.number} merged`);
+  }
+} else if (name === "issue_comment") {
+  const body = event.comment.body.trim();
+  if (event.comment.user.login !== event.repository.owner.login) {
+    emit({}, "comment is not from the repo owner");
+  } else {
+    let n = event.issue.number;
+    if (event.issue.pull_request) {
+      const pr = ghJson(["pr", "view", String(n), "--json", "headRefName"]);
+      n = issueFromBranch(pr.headRefName);
+    }
+    const issue = n ? getIssue(n) : null;
+    const phase = issue && currentPhase(issue);
+    const labels = issue ? labelNames(issue) : [];
+    if (!issue || !phase) {
+      emit({}, "comment is not on a story that is in QRSPI");
+    } else if (/^\/approve\b/.test(body)) {
+      if (labels.includes("needs-clarification") && phase === "questions") {
+        editLabels(n, { remove: ["needs-clarification"] });
+        emit({ issue: n, phase: "research" }, "questions answered");
+      } else if (labels.includes("awaiting-approval") && phase === "design" && !hasRevisionFile(n)) {
+        editLabels(n, { remove: ["awaiting-approval"] });
+        emit({ issue: n, phase: "structure" }, "design approved");
+      } else {
+        comment(n, "Nothing on this story is waiting for `/approve` right now.");
+        emit({}, "nothing to approve");
+      }
+    } else if (/^\/revise\b/.test(body)) {
+      const notes = body.replace(/^\/revise\b/, "").trim();
+      if (!notes) {
+        comment(n, "Usage: `/revise <what to change>`. The current phase reruns with your notes.");
+        emit({}, "revise without notes");
+      } else {
+        editLabels(n, { remove: labels.filter((l) => ["needs-clarification", "awaiting-approval", "blocked"].includes(l)) });
+        emit({ issue: n, phase, notes: `The reviewer asked for a revision: ${notes}` }, "revise");
+      }
+    } else {
+      emit({}, "not a factory command");
+    }
+  }
+} else {
+  emit({}, `ignored event ${name}`);
+}

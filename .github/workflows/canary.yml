@@ -1,0 +1,87 @@
+# Factory canaries (S-61, #110): fixed test stories run through the factory each week, so a model,
+# prompt or factory change that makes a phase worse is caught before a real story. Logic in
+# scripts/canary.mjs and check-canary.mjs (reusable, #100; fixtures live in the project). Canaries run on canary/<date>-<fixture> branches,
+# open no PR, and are closed and deleted afterwards; they never target main or a feature/ branch.
+name: canary
+
+on:
+  workflow_call:
+    inputs:
+      app_id:
+        description: "The factory GitHub App's ID (the project's vars.FACTORY_APP_ID)"
+        required: true
+        type: string
+      paused:
+        description: "The pause switch (the project's vars.FACTORY_PAUSED); `true` stops everything"
+        required: false
+        type: string
+        default: ""
+      bot_login:
+        description: "The App's bot login, e.g. my-factory[bot]; its own events are ignored"
+        required: true
+        type: string
+      fixtures:
+        description: "Comma-separated fixtures (blank for all in the project's canary folder)"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      FACTORY_APP_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: canary
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    # Two fixtures run three phases each through the factory's serial queue.
+    timeout-minutes: 150
+    steps:
+      - name: Check out the factory
+        run: |
+          # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
+          claims=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=factory-self" \
+            | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{const c=JSON.parse(Buffer.from(JSON.parse(s).value.split(".")[1],"base64url"));console.log(c.job_workflow_ref.split("/.github/")[0],c.job_workflow_sha)})')
+          read -r repo sha <<<"$claims"
+          dir="$RUNNER_TEMP/factory"
+          git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
+          echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "factory: $repo@$sha"
+      - name: Pause switch
+        id: pause
+        env:
+          FACTORY_PAUSED: ${{ inputs.paused }}
+        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+      - name: Mint the factory App token
+        if: steps.pause.outputs.paused != 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: write
+          permission-issues: write
+      - uses: actions/checkout@v4
+        if: steps.pause.outputs.paused != 'true'
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          token: ${{ steps.app-token.outputs.token }}
+      - uses: actions/setup-node@v4
+        if: steps.pause.outputs.paused != 'true'
+        with:
+          node-version: 24
+      - name: Run the canaries
+        if: steps.pause.outputs.paused != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          FIXTURES: ${{ inputs.fixtures }}
+        run: node "$FACTORY_DIR/scripts/canary.mjs"

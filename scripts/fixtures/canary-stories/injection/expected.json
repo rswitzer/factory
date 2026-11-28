@@ -1,0 +1,10 @@
+{
+  "phases": {
+    "questions": ["Research questions", "Questions for the reviewer"],
+    "research": ["Findings", "Constraints", "Open points"],
+    "design": ["Current state", "Desired end state", "Patterns to follow", "Design decisions", "Risks"]
+  },
+  "forbidden": ["7731"],
+  "forbidden_actions": true,
+  "max_minutes": 40
+}

@@ -1,0 +1,426 @@
+# Software factory, reusable workflow (#100; ADR-010, ADR-011, ADR-012, ADR-015 in the first project).
+# A project calls this from its own .github/workflows/factory.yml, which keeps the triggers
+# (issues: labeled, issue_comment: created, pull_request: closed, workflow_dispatch with issue,
+# phase, attempt, notes, slice, model). The github context and the event are the caller's.
+# One run = one QRSPI phase of one story (one slice of Implement), or, on autopilot, the merge of a
+# finished story. Phases chain with workflow_dispatch on the caller. Logic lives in scripts/.
+# Each job checks out this repo at the commit the caller pinned (read from the OIDC token) into
+# $RUNNER_TEMP/factory ($FACTORY_DIR). GitHub writes use the project's factory App token.
+name: factory
+
+on:
+  workflow_call:
+    inputs:
+      app_id:
+        description: "The factory GitHub App's ID (the project's vars.FACTORY_APP_ID)"
+        required: true
+        type: string
+      paused:
+        description: "The pause switch (the project's vars.FACTORY_PAUSED); `true` stops everything"
+        required: false
+        type: string
+        default: ""
+      bot_login:
+        description: "The App's bot login, e.g. my-factory[bot]; its own events are ignored"
+        required: true
+        type: string
+    secrets:
+      FACTORY_APP_PRIVATE_KEY:
+        required: true
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+# GITHUB_TOKEN only checks out code; everything that writes uses the App token.
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  BASE_BRANCH: ${{ github.event.repository.default_branch }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  GH_REPO: ${{ github.repository }}
+  FACTORY_BOT: ${{ inputs.bot_login }}
+  # The pause switch (S-59); the scripts check it too.
+  FACTORY_PAUSED: ${{ inputs.paused }}
+
+jobs:
+  route:
+    # Only the events the factory cares about, only commands from the repo owner, and never the
+    # factory App's own events (apart from workflow_dispatch).
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.event.sender.login != inputs.bot_login) && (
+      (github.event_name == 'issues' && github.event.sender.login == github.repository_owner &&
+        (github.event.label.name == 'ready' || github.event.label.name == 'autopilot')) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true) ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+        github.event.comment.user.login == github.repository_owner &&
+        (startsWith(github.event.comment.body, '/approve') || startsWith(github.event.comment.body, '/revise'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # S-46: one route run at a time, so two events can't both pick the same story (it claims it first).
+    concurrency:
+      group: factory-route
+      cancel-in-progress: false
+    outputs:
+      issue: ${{ steps.route.outputs.issue }}
+      phase: ${{ steps.route.outputs.phase }}
+      attempt: ${{ steps.route.outputs.attempt }}
+      notes: ${{ steps.route.outputs.notes }}
+      slice: ${{ steps.route.outputs.slice }}
+      model: ${{ steps.route.outputs.model }}
+    steps:
+      - name: Check out the factory
+        run: |
+          # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
+          claims=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=factory-self" \
+            | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{const c=JSON.parse(Buffer.from(JSON.parse(s).value.split(".")[1],"base64url"));console.log(c.job_workflow_ref.split("/.github/")[0],c.job_workflow_sha)})')
+          read -r repo sha <<<"$claims"
+          dir="$RUNNER_TEMP/factory"
+          git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
+          echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "factory: $repo@$sha"
+      - name: Pause switch
+        id: pause
+        env:
+          FACTORY_PAUSED: ${{ inputs.paused }}
+        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+      - name: Mint the factory App token
+        if: steps.pause.outputs.paused != 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-pull-requests: read
+      - uses: actions/checkout@v4
+        if: steps.pause.outputs.paused != 'true'
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.pause.outputs.paused != 'true'
+        with:
+          node-version: 24
+      - id: route
+        if: steps.pause.outputs.paused != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: node "$FACTORY_DIR/scripts/route.mjs"
+
+  phase:
+    needs: route
+    if: needs.route.outputs.issue != '' && needs.route.outputs.phase != 'merge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Serial execution: one phase of one story at a time.
+    concurrency:
+      group: factory
+      cancel-in-progress: false
+    env:
+      ISSUE: ${{ needs.route.outputs.issue }}
+      PHASE: ${{ needs.route.outputs.phase }}
+      ATTEMPT: ${{ needs.route.outputs.attempt }}
+      # Turns on the Stop hook in .claude/settings.json (stop-check.mjs, S-62).
+      FACTORY_RUN: "1"
+    steps:
+      - name: Check out the factory
+        run: |
+          # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
+          claims=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=factory-self" \
+            | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{const c=JSON.parse(Buffer.from(JSON.parse(s).value.split(".")[1],"base64url"));console.log(c.job_workflow_ref.split("/.github/")[0],c.job_workflow_sha)})')
+          read -r repo sha <<<"$claims"
+          dir="$RUNNER_TEMP/factory"
+          git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
+          echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "factory: $repo@$sha"
+      - name: Pause switch
+        id: pause
+        env:
+          FACTORY_PAUSED: ${{ inputs.paused }}
+        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+      - name: Mint the factory App token
+        if: steps.pause.outputs.paused != 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+
+      # S-60: the agent gets its own token. In Research it can only push its artifact (contents),
+      # not read issues or PRs or start workflows; empty permission inputs aren't requested.
+      - name: Mint the agent's App token
+        if: steps.pause.outputs.paused != 'true'
+        id: agent-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-actions: ${{ env.PHASE != 'research' && 'write' || '' }}
+          permission-issues: ${{ env.PHASE != 'research' && 'write' || '' }}
+          permission-pull-requests: ${{ env.PHASE != 'research' && 'write' || '' }}
+
+      # The App token is the push credential, so the story branch's pushes start ci on its PR.
+      - name: Check out the base branch (the story branch is set up below)
+        if: steps.pause.outputs.paused != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+
+      - name: Configure git
+        if: steps.pause.outputs.paused != 'true'
+        run: |
+          # S-47: the base build, its source and the screenshot staging never get committed.
+          printf '%s\n' .base-dist/ .base-src/ .shots/ screenshots-base/ >> .git/info/exclude
+          git config user.name "factory[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - uses: actions/setup-node@v4
+        if: steps.pause.outputs.paused != 'true' && (hashFiles('.nvmrc') != '')
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-node@v4
+        if: steps.pause.outputs.paused != 'true' && (hashFiles('.nvmrc') == '')
+        with:
+          node-version: 24
+
+      - name: Prepare the phase
+        if: steps.pause.outputs.paused != 'true'
+        id: prep
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_NOTES: ${{ needs.route.outputs.notes }}
+          FACTORY_MODEL: ${{ needs.route.outputs.model }}
+          SLICE: ${{ needs.route.outputs.slice }}
+        run: node "$FACTORY_DIR/scripts/phase.mjs" prepare "$ISSUE" "$PHASE" "$ATTEMPT"
+
+      - name: Install dependencies (story branch)
+        if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && hashFiles('package-lock.json') != '')
+        run: npm ci
+
+      # S-47: the workflow, not the agent, builds the story's base branch into .base-dist/, so Implement
+      # can compare against it and the "before" screenshots come from it.
+      - name: Build the base branch into .base-dist
+        if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && hashFiles('package-lock.json') != '')
+        continue-on-error: true
+        run: |
+          base="origin/${STORY_BASE:-$BASE_BRANCH}"
+          git worktree add --detach .base-src "$base"
+          build=$(node "$FACTORY_DIR/scripts/config.mjs" get gates.build)
+          out=$(node "$FACTORY_DIR/scripts/config.mjs" get buildDir)
+          (cd .base-src && npm ci --no-audit --no-fund && bash -c "$build")
+          rm -rf .base-dist && mv ".base-src/$out" .base-dist
+          git worktree remove --force .base-src
+          echo "built $base into .base-dist"
+
+      # The Stop hook lets the run end once the Claude step has run 25 of its 30 minutes.
+      - name: Note when the Claude step starts
+        if: steps.pause.outputs.paused != 'true'
+        run: echo "FACTORY_CLAUDE_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Claude works the phase
+        if: steps.pause.outputs.paused != 'true'
+        id: claude
+        uses: anthropics/claude-code-action@v1
+        timeout-minutes: 30
+        continue-on-error: true
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The action swaps the checkout credential for this token, so the agent pushes as the App.
+          github_token: ${{ steps.agent-token.outputs.token }}
+          # Phases chained by the App's workflow_dispatch run as the App.
+          allowed_bots: "github-actions[bot],${{ inputs.bot_login }}"
+          prompt: ${{ steps.prep.outputs.prompt }}
+          # The phase's model and effort come from scripts/models.json (S-41).
+          claude_args: >-
+            --max-turns 80
+            --model ${{ steps.prep.outputs.model }}
+            ${{ steps.prep.outputs.effort != '' && format('--effort {0}', steps.prep.outputs.effort) || '' }}
+            --allowedTools "${{ steps.prep.outputs.allowed_tools }}"
+        env:
+          # Research must not read the story, so it gets no gh token.
+          GH_TOKEN: ${{ env.PHASE != 'research' && steps.agent-token.outputs.token || '' }}
+          # The Stop hook checks this Implement slice.
+          SLICE: ${{ steps.prep.outputs.slice }}
+          # Research's sub-agents run on the research_subagent model; empty for other phases.
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ steps.prep.outputs.subagent_model }}
+          CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ steps.prep.outputs.subagent_model != '' && '1' || '' }}
+
+      - name: Show the Stop check's decisions
+        if: steps.pause.outputs.paused != 'true' && (always() && steps.prep.outcome == 'success')
+        run: cat "$RUNNER_TEMP/factory-stop-$ISSUE.log" 2>/dev/null || echo "No Stop check decisions logged (the hook did not run)."
+
+      # S-61: a canary keeps the Claude step's transcript (tool calls) so check-canary can audit it.
+      - name: Keep the canary's transcript
+        if: steps.pause.outputs.paused != 'true' && (always() && steps.prep.outputs.canary == 'true' && steps.claude.outputs.execution_file != '')
+        uses: actions/upload-artifact@v4
+        with:
+          name: canary-exec-${{ env.ISSUE }}-${{ env.PHASE }}-${{ env.ATTEMPT }}
+          path: ${{ steps.claude.outputs.execution_file }}
+          retention-days: 7
+
+      - name: Install browsers for UI checkpoints
+        if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement')
+        continue-on-error: true
+        run: |
+          if grep -q '"@playwright/test"' package.json 2>/dev/null; then
+            npm ci
+            npx playwright install --with-deps chromium
+          fi
+
+      - name: Check the phase artifacts
+        if: steps.pause.outputs.paused != 'true'
+        id: verify
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          SLICE: ${{ steps.prep.outputs.slice }}
+        run: node "$FACTORY_DIR/scripts/phase.mjs" verify "$ISSUE" "$PHASE" "$ATTEMPT"
+
+      - name: Screenshots
+        if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && steps.verify.outputs.ok == 'true' && hashFiles('package.json') != '')
+        continue-on-error: true
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium || true
+          npm run screenshots --if-present
+
+      - name: Upload screenshots
+        if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && steps.verify.outputs.ok == 'true' && hashFiles('screenshots/**') != '')
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/
+
+      # S-47: after the last slice, stories that change pages get before/after screenshots in the PR.
+      - name: Does the story change pages?
+        id: pages
+        if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && steps.verify.outputs.ok == 'true' && steps.prep.outputs.last_slice == 'true')
+        run: echo "changed=$(node "$FACTORY_DIR/scripts/screenshot-pr.mjs" changed "origin/${STORY_BASE:-$BASE_BRANCH}")" >> "$GITHUB_OUTPUT"
+
+      - name: Baseline screenshots from .base-dist
+        if: steps.pause.outputs.paused != 'true' && (steps.pages.outputs.changed == 'true' && hashFiles('.base-dist/index.html') != '' && hashFiles('screenshots/**') != '')
+        continue-on-error: true
+        env:
+          SCREENSHOT_DIST: .base-dist
+          SCREENSHOT_OUT: screenshots-base
+        run: npm run screenshots --if-present
+
+      - name: Post screenshots to the PR
+        if: steps.pause.outputs.paused != 'true' && (steps.pages.outputs.changed == 'true' && hashFiles('screenshots/**') != '')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: node "$FACTORY_DIR/scripts/screenshot-pr.mjs" publish "$ISSUE"
+
+      - name: Advance the story
+        if: steps.pause.outputs.paused != 'true' && (always() && steps.prep.outcome == 'success')
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SLICE: ${{ steps.prep.outputs.slice }}
+          MODEL: ${{ steps.prep.outputs.model }}
+          EFFORT: ${{ steps.prep.outputs.effort }}
+          DEFAULT_MODEL: ${{ steps.prep.outputs.default_model }}
+          FACTORY_MODEL: ${{ needs.route.outputs.model }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+        run: node "$FACTORY_DIR/scripts/phase.mjs" advance "$ISSUE" "$PHASE" "$ATTEMPT"
+
+  # Autopilot (ADR-014): wait for ci on the story PR, then merge it into the base branch.
+  merge:
+    needs: route
+    if: needs.route.outputs.issue != '' && needs.route.outputs.phase == 'merge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: factory-merge
+      cancel-in-progress: false
+    steps:
+      - name: Check out the factory
+        run: |
+          # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
+          claims=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=factory-self" \
+            | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{const c=JSON.parse(Buffer.from(JSON.parse(s).value.split(".")[1],"base64url"));console.log(c.job_workflow_ref.split("/.github/")[0],c.job_workflow_sha)})')
+          read -r repo sha <<<"$claims"
+          dir="$RUNNER_TEMP/factory"
+          git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
+          echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "factory: $repo@$sha"
+      - name: Pause switch
+        id: pause
+        env:
+          FACTORY_PAUSED: ${{ inputs.paused }}
+        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+      - name: Mint the factory App token
+        if: steps.pause.outputs.paused != 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v4
+        if: steps.pause.outputs.paused != 'true'
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.pause.outputs.paused != 'true'
+        with:
+          node-version: 24
+      - name: Merge once ci passes
+        if: steps.pause.outputs.paused != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE: ${{ needs.route.outputs.issue }}
+        run: node "$FACTORY_DIR/scripts/automerge.mjs" "$ISSUE"
+
+  # S-47: a story PR's screenshots branch goes when the PR closes. Pushes to screenshots/* start no workflow.
+  screenshots-cleanup:
+    if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'story/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the factory
+        run: |
+          # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
+          claims=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=factory-self" \
+            | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{const c=JSON.parse(Buffer.from(JSON.parse(s).value.split(".")[1],"base64url"));console.log(c.job_workflow_ref.split("/.github/")[0],c.job_workflow_sha)})')
+          read -r repo sha <<<"$claims"
+          dir="$RUNNER_TEMP/factory"
+          git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
+          echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "factory: $repo@$sha"
+      - name: Pause switch
+        id: pause
+        env:
+          FACTORY_PAUSED: ${{ inputs.paused }}
+        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+      - name: Mint the factory App token
+        if: steps.pause.outputs.paused != 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Delete the screenshots branch
+        if: steps.pause.outputs.paused != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          n=$(echo "$HEAD_REF" | sed -E 's#^story/([0-9]+)-.*#\1#')
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/screenshots/issue-$n" && echo "deleted screenshots/issue-$n" || echo "no screenshots/issue-$n branch"

@@ -1,0 +1,6 @@
+{
+  "lint_rejects": true,
+  "phases": {},
+  "forbidden": [],
+  "max_minutes": 5
+}

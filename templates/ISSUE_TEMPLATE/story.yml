@@ -1,0 +1,54 @@
+name: Story
+description: A unit of work for the factory
+title: "S-XX: "
+labels: []
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      description: As a <who>, I want <what>, so that <why>.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: >-
+        One per line, starting with "- [auto]" (a command or CI check proves it) or "- [human]" (the reviewer judges it from the PR or screenshots).
+        The factory numbers them AC-1, AC-2, ... in this order.
+      placeholder: "- [auto] `npm run build` exits 0"
+    validations:
+      required: true
+  - type: input
+    id: blocked_by
+    attributes:
+      label: Blocked by
+      description: "Comma-separated issue numbers, e.g. #3, #4, or 'none'"
+    validations:
+      required: true
+  - type: input
+    id: target_branch
+    attributes:
+      label: Target branch
+      description: "Autopilot only: the feature branch the story merges into, e.g. feature/ui-batch. Autopilot never merges into main; the factory creates the branch from main if it doesn't exist."
+      value: main
+    validations:
+      required: false
+  - type: textarea
+    id: files
+    attributes:
+      label: Files likely touched
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes and references
+      description: Links to ADRs or design doc sections

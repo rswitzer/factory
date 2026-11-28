@@ -1,0 +1,182 @@
+#!/usr/bin/env node
+// Reconcile watchdog (S-46, #95): repairs factory state drift and tells the owner when it needs them.
+//   node "$FACTORY_DIR"/scripts/reconcile.mjs
+// Runs every 15 minutes, by hand, and after each factory run (.github/workflows/reconcile.yml).
+// Every action is computed from the current state and carries a marker, so a second run on the same
+// state changes nothing.
+//   1. Stall: an in-progress story with no factory run going for STALL_MINUTES (default 45) and
+//      not waiting at a gate -> blocked, assigned to the owner, "Action needed:" comment.
+//   2. Auth failure in the factory run that just finished (expired subscription token in the Claude
+//      step, or the App token step failing) -> blocked, assigned, "Action needed:" comment.
+//   3. next-up: on every open manual story whose blockers are all closed; off everything else.
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { cleanupRepair } from "./cleanup-qrspi.mjs";
+import { isPaused } from "./is-paused.mjs";
+import { comment, editLabels, gh, ghJson, isCanary, isClosedState, labelNames, parseBlockedBy } from "./lib.mjs";
+
+export const STALL_MINUTES = 45;
+// Labels that mean the story is waiting for someone, not stalled.
+export const WAITING = ["awaiting-approval", "needs-clarification", "in-review", "blocked"];
+export const ACTIVE_RUN = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
+export const MARK = (kind) => `<!-- reconcile:${kind} -->`;
+
+// The Claude action's failure when CLAUDE_CODE_OAUTH_TOKEN has expired or been revoked. In -p and SDK
+// mode Claude Code prints "Failed to authenticate. API Error: 401 … OAuth token has expired".
+export const CLAUDE_AUTH = /Failed to authenticate\. API Error: 401|"type":\s*"authentication_error"|OAuth token (?:has expired|revoked)|Could not resolve authentication credentials/;
+export const APP_TOKEN_STEP = "Mint the factory App token";
+
+export const MESSAGES = {
+  stall: (minutes) =>
+    `Action needed: this story is \`in-progress\`, but no factory run has been going for ${minutes} minutes and it isn't waiting at a gate, so the factory has stalled (a script crash, a cancelled run, or a run that never started). It's \`blocked\` now. Look at the last factory run, then comment \`/revise <notes>\` to rerun the phase, or remove \`in-progress\` and \`blocked\` to release it.`,
+  "claude-auth": () =>
+    "Action needed: subscription token expired, run claude setup-token and update CLAUDE_CODE_OAUTH_TOKEN. The Claude step failed to authenticate (401). After updating the secret, comment `/revise continue` to rerun the phase.",
+  "app-token": () =>
+    "Action needed: the factory App token couldn't be minted, so check the `FACTORY_APP_PRIVATE_KEY` secret and the `FACTORY_APP_ID` variable (generate a new private key in the App's settings if needed) and that the App is still installed on this repo. Then comment `/revise continue` to rerun the phase.",
+};
+
+/** The part of a phase job's log that the Claude step wrote (between its start and the verify step). */
+export function claudeStepLog(log) {
+  const start = log.search(/##\[group\]Run anthropics\/claude-code-action/);
+  if (start < 0) return "";
+  const rest = log.slice(start);
+  const end = rest.search(/##\[group\]Run node "?\$FACTORY_DIR"?\/scripts\/phase\.mjs"? verify/);
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
+/** The story a phase job was working, from the env it prints (`ISSUE: 127`). */
+export function issueFromLog(log) {
+  const m = /^\S*\s+ISSUE: (\d+)\s*$/m.exec(log) || /\bISSUE: (\d+)\b/.exec(log);
+  return m ? Number(m[1]) : null;
+}
+
+/** "claude-auth", "app-token" or null, from a finished job's failed step names and log. */
+export function classifyFailure({ failedSteps = [], log = "" }) {
+  if (failedSteps.includes(APP_TOKEN_STEP)) return "app-token";
+  if (CLAUDE_AUTH.test(claudeStepLog(log))) return "claude-auth";
+  return null;
+}
+
+const hasMark = (comments, kind) => (comments || []).some((c) => (c.body || "").includes(MARK(kind)));
+
+/**
+ * The actions for one reconcile pass.
+ * `issues`: open issues [{ number, body, labels }]; `closedNextUp`: closed issues still labeled next-up;
+ * `activeRuns`: number of factory runs queued or running; `lastRunEndedAt`, `now`: ms since epoch;
+ * `comments(n)`: the issue's comments; `failures`: [{ issue, kind }] from the run that just finished;
+ * `isClosed(n)`: whether a blocker is closed. Returns [{ op: "edit", n, add, remove, assignee } | { op: "comment", n, body }].
+ */
+export function planReconcile({ issues: allIssues, closedNextUp = [], activeRuns, lastRunEndedAt, now, stallMinutes = STALL_MINUTES, owner, comments, failures = [], isClosed }) {
+  const actions = [];
+  // S-61: canaries are factory evals; canary.yml owns their state, so the watchdog leaves them alone.
+  const issues = allIssues.filter((i) => !isCanary(i));
+  const byNumber = new Map(issues.map((i) => [i.number, i]));
+  const blockedNow = new Set();
+  const flag = (n, kind, body) => {
+    const issue = byNumber.get(n);
+    if (!issue || blockedNow.has(n)) return;
+    const labels = labelNames(issue);
+    if (labels.includes("blocked") && hasMark(comments(n), kind)) return; // already done
+    blockedNow.add(n);
+    actions.push({ op: "edit", n, add: labels.includes("blocked") ? [] : ["blocked"], remove: [], assignee: owner });
+    if (!hasMark(comments(n), kind)) actions.push({ op: "comment", n, body: `${body}\n\n${MARK(kind)}` });
+  };
+
+  for (const f of failures) if (f.issue && f.kind) flag(f.issue, f.kind, MESSAGES[f.kind]());
+
+  const idleMinutes = lastRunEndedAt ? (now - lastRunEndedAt) / 60000 : Infinity;
+  if (activeRuns === 0 && idleMinutes > stallMinutes) {
+    for (const i of issues) {
+      const labels = labelNames(i);
+      if (labels.includes("in-progress") && !labels.some((l) => WAITING.includes(l))) flag(i.number, "stall", MESSAGES.stall(stallMinutes));
+    }
+  }
+
+  for (const i of issues) {
+    const labels = labelNames(i);
+    const startable = labels.includes("manual") && !labels.includes("blocked") && !blockedNow.has(i.number) && parseBlockedBy(i.body).every((n) => isClosed(n));
+    if (startable && !labels.includes("next-up")) actions.push({ op: "edit", n: i.number, add: ["next-up"], remove: [] });
+    if (!startable && labels.includes("next-up")) actions.push({ op: "edit", n: i.number, add: [], remove: ["next-up"] });
+  }
+  for (const i of closedNextUp) actions.push({ op: "edit", n: i.number, add: [], remove: ["next-up"] });
+  return actions;
+}
+
+/** Failures in the factory run a workflow_run event is about. */
+function failuresFromRun(runId) {
+  const jobs = ghJson(["api", `repos/{owner}/{repo}/actions/runs/${runId}/jobs`]).jobs || [];
+  const out = [];
+  for (const job of jobs) {
+    if (job.conclusion === "skipped") continue;
+    const failedSteps = (job.steps || []).filter((s) => s.conclusion === "failure").map((s) => s.name);
+    let log = "";
+    try {
+      log = gh(["api", `repos/{owner}/{repo}/actions/jobs/${job.id}/logs`]);
+    } catch {
+      log = "";
+    }
+    const kind = classifyFailure({ failedSteps, log });
+    if (kind) out.push({ issue: issueFromLog(log), kind, job: job.name });
+  }
+  return out;
+}
+
+function main() {
+  if (isPaused()) {
+    // S-59: no label, comment or assignment changes while the factory is paused.
+    console.log("reconcile: paused (FACTORY_PAUSED is true); changing nothing");
+    return;
+  }
+  const owner = process.env.GITHUB_REPOSITORY_OWNER || "";
+  const stallMinutes = Number(process.env.STALL_MINUTES || STALL_MINUTES);
+  const issues = ghJson(["issue", "list", "--state", "open", "--limit", "300", "--json", "number,title,body,labels"]) || [];
+  const closedNextUp = ghJson(["issue", "list", "--state", "closed", "--label", "next-up", "--limit", "100", "--json", "number,labels"]) || [];
+  const runs = ghJson(["run", "list", "--workflow", "factory.yml", "--limit", "30", "--json", "status,updatedAt"]) || [];
+  const activeRuns = runs.filter((r) => ACTIVE_RUN.has(r.status)).length;
+  const lastRunEndedAt = Math.max(0, ...runs.filter((r) => !ACTIVE_RUN.has(r.status)).map((r) => Date.parse(r.updatedAt)));
+
+  let failures = [];
+  if (process.env.GITHUB_EVENT_NAME === "workflow_run" && process.env.GITHUB_EVENT_PATH) {
+    const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+    if (event.workflow_run?.id) failures = failuresFromRun(event.workflow_run.id);
+  }
+
+  const commentCache = new Map();
+  const comments = (n) => {
+    if (!commentCache.has(n)) commentCache.set(n, ghJson(["issue", "view", String(n), "--json", "comments"]).comments || []);
+    return commentCache.get(n);
+  };
+  const stateCache = new Map();
+  const isClosed = (n) => {
+    if (!stateCache.has(n)) {
+      try {
+        stateCache.set(n, isClosedState(ghJson(["issue", "view", String(n), "--json", "state"]).state));
+      } catch {
+        stateCache.set(n, false);
+      }
+    }
+    return stateCache.get(n);
+  };
+
+  const actions = planReconcile({ issues, closedNextUp, activeRuns, lastRunEndedAt, now: Date.now(), stallMinutes, owner, comments, failures, isClosed });
+  for (const a of actions) {
+    if (a.op === "edit") {
+      editLabels(a.n, { add: a.add, remove: a.remove });
+      if (a.assignee) gh(["issue", "edit", String(a.n), "--add-assignee", a.assignee]);
+    } else comment(a.n, a.body);
+    console.log(`reconcile: #${a.n} ${a.op}${a.add?.length ? ` +${a.add.join(",+")}` : ""}${a.remove?.length ? ` -${a.remove.join(",-")}` : ""}${a.assignee ? ` @${a.assignee}` : ""}`);
+  }
+  console.log(`reconcile: ${actions.length} action(s); ${activeRuns} factory run(s) active; ${failures.length} failure(s) found`);
+
+  // S-50: on scheduled and manual passes (not after every factory run), clean up merged stories' notes.
+  if (["schedule", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME)) {
+    try {
+      const { numbers, result } = cleanupRepair();
+      console.log(`reconcile: QRSPI cleanup for ${numbers.length} merged stor${numbers.length === 1 ? "y" : "ies"}: ${result}`);
+    } catch (e) {
+      console.log(`reconcile: QRSPI cleanup skipped: ${e.message}`);
+    }
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main();

@@ -1,0 +1,116 @@
+// Project settings for the factory (#100). Each project keeps `.github/factory.config.json` and
+// `.claude/factory/project-context.md`. Both are read from the project's default branch (as the
+// factory code once was, ADR-013), so a story can't change the rules it runs under.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+
+export const CONFIG_PATH = ".github/factory.config.json";
+export const CONTEXT_PATH = ".claude/factory/project-context.md";
+export const GATE_NAMES = ["check", "lint", "build", "test"];
+
+export const DEFAULTS = {
+  baseBranch: "main",
+  gates: Object.fromEntries(GATE_NAMES.map((g) => [g, `npm run ${g} --if-present`])),
+  pagesGlob: "src/**",
+  screenshots: { config: "", lib: "" },
+  fileExtensions: [],
+  buildDir: "dist",
+  projectChecks: [],
+  botLogin: "",
+  canary: { dir: ".github/factory/canary", allowedHosts: [] },
+};
+
+/** A file from the project's default branch (falls back to the working tree outside a repo). */
+export function readProjectFile(path, { branch = process.env.DEFAULT_BRANCH || "main", cwd = process.cwd() } = {}) {
+  try {
+    return execFileSync("git", ["show", `origin/${branch}:${path}`], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    const p = `${cwd}/${path}`;
+    return existsSync(p) ? readFileSync(p, "utf8") : null;
+  }
+}
+
+/** Problems with a parsed config; empty when valid. */
+export function validateConfig(obj) {
+  const errors = [];
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return [`${CONFIG_PATH} must be a JSON object`];
+  const known = Object.keys(DEFAULTS);
+  for (const k of Object.keys(obj)) if (k !== "$schema" && !known.includes(k)) errors.push(`unknown key "${k}"`);
+  if ("baseBranch" in obj && !/^[\w./-]+$/.test(String(obj.baseBranch))) errors.push("baseBranch must be a branch name");
+  if ("gates" in obj) {
+    if (!obj.gates || typeof obj.gates !== "object") errors.push("gates must be an object");
+    else for (const [k, v] of Object.entries(obj.gates)) {
+      if (!GATE_NAMES.includes(k)) errors.push(`gates.${k}: only ${GATE_NAMES.join(", ")}`);
+      else if (typeof v !== "string" || !v.trim()) errors.push(`gates.${k} must be a non-empty command`);
+    }
+  }
+  for (const k of ["pagesGlob", "botLogin", "buildDir"]) if (k in obj && typeof obj[k] !== "string") errors.push(`${k} must be a string`);
+  if ("projectChecks" in obj && (!Array.isArray(obj.projectChecks) || obj.projectChecks.some((c) => !c || typeof c.pattern !== "string" || typeof c.command !== "string"))) {
+    errors.push("projectChecks must be a list of { pattern, command }");
+  }
+  if ("screenshots" in obj && (!obj.screenshots || typeof obj.screenshots !== "object" || ["config", "lib"].some((k) => k in obj.screenshots && typeof obj.screenshots[k] !== "string"))) errors.push("screenshots must be { config, lib } paths");
+  if ("fileExtensions" in obj && (!Array.isArray(obj.fileExtensions) || obj.fileExtensions.some((x) => !/^[a-z0-9]+$/.test(x)))) errors.push("fileExtensions must be a list like [\"vue\"]");
+  if ("canary" in obj) {
+    const c = obj.canary;
+    if (!c || typeof c !== "object") errors.push("canary must be an object");
+    else {
+      if ("dir" in c && typeof c.dir !== "string") errors.push("canary.dir must be a string");
+      if ("allowedHosts" in c && (!Array.isArray(c.allowedHosts) || c.allowedHosts.some((h) => typeof h !== "string"))) errors.push("canary.allowedHosts must be a list of hostnames");
+    }
+  }
+  return errors;
+}
+
+/** The merged config. A missing file means the defaults; an invalid one throws with every problem. */
+export function loadConfig(opts = {}) {
+  const text = opts.text !== undefined ? opts.text : readProjectFile(CONFIG_PATH, opts);
+  if (text == null) return structuredClone(DEFAULTS);
+  let obj;
+  try {
+    obj = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`${CONFIG_PATH} is not valid JSON: ${e.message}`);
+  }
+  const errors = validateConfig(obj);
+  if (errors.length) throw new Error(`${CONFIG_PATH} is invalid: ${errors.join("; ")}`);
+  return {
+    ...structuredClone(DEFAULTS),
+    ...obj,
+    gates: { ...DEFAULTS.gates, ...(obj.gates || {}) },
+    canary: { ...DEFAULTS.canary, ...(obj.canary || {}) },
+    screenshots: { ...DEFAULTS.screenshots, ...(obj.screenshots || {}) },
+  };
+}
+
+/** The full gate: every gate command, in order, joined with &&. */
+export const fullGate = (config) => GATE_NAMES.map((g) => config.gates[g]).join(" && ");
+
+/** Whether a path matches a simple glob (`**`, `*`). */
+export function matchGlob(glob, path) {
+  const re = glob
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*\*\/?/g, "\u0000")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\u0000/g, ".*");
+  return new RegExp(`^${re}$`).test(path);
+}
+
+/** A value from the config by dotted path, e.g. `gates.build`. */
+export const getPath = (config, path) => path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), config);
+
+// CLI: node "$FACTORY_DIR/scripts/config.mjs" get gates.build   -> prints the value (fails on an invalid config)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [cmd, path] = process.argv.slice(2);
+  if (cmd !== "get" || !path) {
+    console.error("usage: config.mjs get <dotted.path>");
+    process.exit(2);
+  }
+  const v = getPath(loadConfig(), path);
+  if (v === undefined) {
+    console.error(`no config value at ${path}`);
+    process.exit(1);
+  }
+  console.log(typeof v === "string" ? v : JSON.stringify(v));
+}
