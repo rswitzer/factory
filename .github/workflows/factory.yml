@@ -24,11 +24,18 @@ on:
         description: "The App's bot login, e.g. my-factory[bot]; its own events are ignored"
         required: true
         type: string
+      wf_app_id:
+        description: "The second App (workflows: write) for allow:workflows stories (the project's vars.FACTORY_WF_APP_ID); blank if none"
+        required: false
+        type: string
+        default: ""
     secrets:
       FACTORY_APP_PRIVATE_KEY:
         required: true
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
+      FACTORY_WF_APP_PRIVATE_KEY:
+        required: false
 
 # GITHUB_TOKEN only checks out code; everything that writes uses the App token.
 permissions:
@@ -216,6 +223,21 @@ jobs:
           SLICE: ${{ needs.route.outputs.slice }}
         run: node "$FACTORY_DIR/scripts/phase.mjs" prepare "$ISSUE" "$PHASE" "$ATTEMPT"
 
+      # S-56: only for Implement of an allow:workflows story the owner labeled. The second App has
+      # `workflows: write`; the first never does.
+      - name: Mint the workflows App token
+        if: steps.pause.outputs.paused != 'true' && (steps.prep.outputs.allow_workflows == 'true')
+        id: wf-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.wf_app_id }}
+          private-key: ${{ secrets.FACTORY_WF_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+          permission-actions: write
+          permission-issues: write
+          permission-pull-requests: write
+
       - name: Install dependencies (story branch)
         if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && hashFiles('package-lock.json') != '')
         run: npm ci
@@ -259,7 +281,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The action swaps the checkout credential for this token, so the agent pushes as the App.
-          github_token: ${{ steps.agent-token.outputs.token }}
+          github_token: ${{ steps.prep.outputs.allow_workflows == 'true' && steps.wf-token.outputs.token || steps.agent-token.outputs.token }}
           # Phases chained by the App's workflow_dispatch run as the App.
           allowed_bots: "github-actions[bot],${{ inputs.bot_login }}"
           prompt: ${{ steps.prep.outputs.prompt }}
@@ -277,6 +299,8 @@ jobs:
           SLICE: ${{ steps.prep.outputs.slice }}
           # S-53: the guard lets the agent push this branch only.
           STORY_BRANCH: ${{ steps.prep.outputs.branch }}
+          # S-56: the guard and the Stop check open the project's own workflows for this story.
+          ALLOW_WORKFLOWS: ${{ steps.prep.outputs.allow_workflows == 'true' && '1' || '' }}
           # Research's sub-agents run on the research_subagent model; empty for other phases.
           CLAUDE_CODE_SUBAGENT_MODEL: ${{ steps.prep.outputs.subagent_model }}
           CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ steps.prep.outputs.subagent_model != '' && '1' || '' }}
@@ -310,6 +334,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           SLICE: ${{ steps.prep.outputs.slice }}
+          ALLOW_WORKFLOWS: ${{ steps.prep.outputs.allow_workflows == 'true' && '1' || '' }}
         run: node "$FACTORY_DIR/scripts/phase.mjs" verify "$ISSUE" "$PHASE" "$ATTEMPT"
 
       - name: Screenshots

@@ -26,6 +26,7 @@ jobs:
           egress-policy: audit
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -34,6 +35,12 @@ jobs:
         run: node --test "scripts/**/*.test.mjs" "hooks/*.test.mjs"
       - name: Phase prompts carry the untrusted-input rule
         run: node scripts/check-prompts.mjs
+      # Every change here is manual and reaches the owner in a PR, so this one only warns.
+      - name: Workflow changes the owner should look at (S-56)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/check-workflow-changes.mjs --warn "$BASE_SHA" HEAD
       - name: Every action is pinned to a commit
         run: node scripts/check-pins.mjs
       - name: Packages are exact and at least 7 days old

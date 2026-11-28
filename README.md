@@ -33,6 +33,7 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
          app_id: ${{ vars.FACTORY_APP_ID }}
          paused: ${{ vars.FACTORY_PAUSED }}
          bot_login: my-factory[bot]
+         wf_app_id: ${{ vars.FACTORY_WF_APP_ID }} # optional: the second App for allow:workflows stories
        secrets: inherit
    ```
 

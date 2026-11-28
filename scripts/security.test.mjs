@@ -91,7 +91,8 @@ test("factory.yml: Research's agent token is contents-only and its step env has 
   assert.match(agent, /permission-contents: write/);
   for (const p of ["actions", "issues", "pull-requests"]) assert.match(agent, new RegExp(`permission-${p}: \\$\\{\\{ env\\.PHASE != 'research' && 'write' \\|\\| '' \\}\\}`), p);
   const claude = /- name: Claude works the phase[\s\S]*?(?=\n      - )/.exec(yml)?.[0] || "";
-  assert.match(claude, /github_token: \$\{\{ steps\.agent-token\.outputs\.token \}\}/);
+  // S-56: the workflows App's token only when prepare allowed workflows (Implement of an owner-labeled story).
+  assert.match(claude, /github_token: \$\{\{ steps\.prep\.outputs\.allow_workflows == 'true' && steps\.wf-token\.outputs\.token \|\| steps\.agent-token\.outputs\.token \}\}/);
   assert.match(claude, /GH_TOKEN: \$\{\{ env\.PHASE != 'research' && steps\.agent-token\.outputs\.token \|\| '' \}\}/);
   assert.doesNotMatch(claude, /GITHUB_TOKEN:/);
   // The workflow's own GITHUB_TOKEN stays read-only.

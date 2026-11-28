@@ -27,6 +27,7 @@ export const LABELS = {
   blocked: ["ff004d", "3 failed attempts or an external blocker; needs the reviewer"],
   manual: ["83769c", "Touches workflows or settings; done in an interactive session"],
   done: ["5f574f", "Merged"],
+  "allow:workflows": ["d93f0b", "May change .github/workflows/ (not the factory's callers); only when the owner adds it; never on autopilot (S-56)"],
   "run-ahead": ["bfdadc", "Questions and Research ran while another story waited (S-55); it continues when the lock frees"],
   canary: ["c2c3c7", "A factory canary (S-61); the picker, linter and watchdog ignore it"],
   "escaped-defect": ["ff004d", "A problem that got past the factory's checks (S-45); see the template"],

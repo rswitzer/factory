@@ -13,6 +13,7 @@
 // - An autopilot candidate without a valid `Target branch: feature/<name>` is refused (S-40):
 //   returned in `refused` for route.mjs to label `blocked`, and skipped.
 import { pathToFileURL } from "node:url";
+import { refuseReason } from "./allow-workflows.mjs";
 import { ghJson, isAutopilot, isClosedState, labelNames, parseBlockedBy, parseTargetBranch, setOutput, targetError } from "./lib.mjs";
 
 // `canary`: factory evals (S-61) are started by canary.yml, never by the picker.
@@ -39,6 +40,11 @@ function firstCandidate(openIssues, isClosed, skip) {
     .sort((a, b) => Number(labelNames(b).includes("run-ahead")) - Number(labelNames(a).includes("run-ahead")) || a.number - b.number);
   const refused = [];
   for (const c of candidates) {
+    const wf = refuseReason(labelNames(c));
+    if (wf) {
+      refused.push({ number: c.number, reason: wf });
+      continue;
+    }
     if (isAutopilot(c)) {
       const err = targetError(parseTargetBranch(c.body));
       if (err) {
