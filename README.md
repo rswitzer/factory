@@ -11,6 +11,8 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
 - `docs/`: how the factory works (`factory.md`), the runbook and the security notes. They use the first project as the example.
 
 ## Using it in a project
+**Quick start:** install this repo as a Claude Code plugin (`.claude-plugin/plugin.json`: the hooks and `/factory-init`), then run `/factory-init` in the project. It writes the issue templates, `.github/factory.config.json`, a `project-context.md` stub, the pinned `factory.yml` and `reconcile.yml` callers, `dependabot.yml` and `.npmrc` (only files that don't exist yet, so a second run changes nothing), creates the labels, and lists the manual steps below. `--dry-run` shows what it would do.
+
 1. Install the factory GitHub App on the project repo. Set the repo variable `FACTORY_APP_ID` and the secrets `FACTORY_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`.
 2. Add a caller, pinned to a commit with its version in a comment:
 
