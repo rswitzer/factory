@@ -1,0 +1,17 @@
+{
+  "comment": "Egress allow list for Harden-Runner block mode (S-58). Starts with the known hosts; the hosts the audit finds are added after at least 7 days of audit-mode runs, with the owner's approval. Exceptions only through an allow:workflows story.",
+  "endpoints": [
+    "api.anthropic.com:443",
+    "api.github.com:443",
+    "codeload.github.com:443",
+    "github.com:443",
+    "objects.githubusercontent.com:443",
+    "release-assets.githubusercontent.com:443",
+    "registry.npmjs.org:443",
+    "nodejs.org:443",
+    "cdn.playwright.dev:443",
+    "playwright.azureedge.net:443",
+    "playwright-akamai.azureedge.net:443",
+    "playwright-verizon.azureedge.net:443"
+  ]
+}
