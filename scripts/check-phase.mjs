@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isOpenWorkflow } from "./allow-workflows.mjs";
 import { loadConfig } from "./config.mjs";
 import {
   BASE_BRANCH,
@@ -32,7 +33,13 @@ export const REQUIRED = {
   },
   plan: { file: "plan.md", headings: [] },
   implement: { file: "implementation.md", headings: ["What changed", "How to review", "Deviations"] },
+  review: { file: "review.md", headings: ["Findings", "Acceptance criteria"] },
 };
+
+// S-54: a finding is "- **blocking**" or "- **non-blocking**" (", serious" marks one that stops the
+// story at once) followed by a file reference; an AC line is "- AC-n: met|unmet: <evidence>".
+export const FINDING = /^\s*[-*]\s+\*\*(blocking|non-blocking)(,\s*serious)?\*\*/i;
+export const AC_LINE = /^\s*[-*]\s+(AC-\d+)\s*(?:\[(?:auto|human)\])?\s*:\s*(met|unmet)\b\s*[:—-]?\s*(.*)$/i;
 
 // Plan and later phases may send the story back to the Design gate.
 const CAN_SEND_BACK = new Set(["structure", "plan", "implement"]);
@@ -67,7 +74,7 @@ const REF = { test: (l) => (REF_CACHE ??= refPattern(loadConfig().fileExtensions
  *   { k, total, commits: subjects of the slice's commits, changed: files the slice changed,
  *     checks: [{ name, ok, output }] for the commands the workflow ran (checkpoint, full gate) }
  */
-export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, slice = null }) {
+export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, slice = null, allowWorkflows = process.env.ALLOW_WORKFLOWS === "1" }) {
   const errors = [];
   const result = { phase, ok: false, errors, questionsForReviewer: "" };
   const dir = `docs/qrspi/${issueNumber}`;
@@ -77,7 +84,8 @@ export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, s
   }
 
   // Guardrails on what each phase may change (relative to the base branch).
-  const workflowEdits = changedFiles.filter((f) => f.startsWith(".github/"));
+  // S-56: an allow:workflows story's Implement may change the project's own workflows.
+  const workflowEdits = changedFiles.filter((f) => f.startsWith(".github/") && !(allowWorkflows && phase === "implement" && isOpenWorkflow(f)));
   if (workflowEdits.length) errors.push(`the factory must not change .github/: ${workflowEdits.join(", ")}`);
   if (phase !== "implement") {
     const outside = changedFiles.filter((f) => !f.startsWith(`${dir}/`));
@@ -129,6 +137,29 @@ export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, s
     result.questionsForReviewer = isNone(q) ? "" : q;
     const rq = h2Sections(docs.questions).get("Research questions");
     if (!rq.split("\n").some((l) => /^\s*[-*\d]/.test(l))) errors.push("questions.md: ## Research questions has no items");
+  }
+
+  if (phase === "review" && docs.review) {
+    const s = h2Sections(docs.review);
+    const findings = s.get("Findings");
+    if (!isNone(findings)) {
+      const items = findings.split("\n").filter((l) => /^\s*[-*]\s+/.test(l));
+      if (!items.length) errors.push("review.md: ## Findings has no list items (write None if there are none)");
+      for (const l of items) {
+        if (!FINDING.test(l)) errors.push(`review.md: finding isn't tagged **blocking** or **non-blocking**: "${l.trim().slice(0, 80)}"`);
+        else if (!REF.test(l.replace(FINDING, ""))) errors.push(`review.md: finding has no file reference: "${l.trim().slice(0, 80)}"`);
+      }
+    }
+    const acs = new Map();
+    for (const l of (s.get("Acceptance criteria") || "").split("\n")) {
+      const m = AC_LINE.exec(l);
+      if (m) acs.set(m[1].toUpperCase(), { verdict: m[2].toLowerCase(), evidence: m[3].trim() });
+    }
+    for (const c of criteria) {
+      const a = acs.get(c.id);
+      if (!a) errors.push(`review.md: ${c.id} isn't marked met or unmet under ## Acceptance criteria`);
+      else if (a.evidence.length < 8) errors.push(`review.md: ${c.id} needs evidence after its verdict`);
+    }
   }
 
   if (phase === "research") {

@@ -103,6 +103,8 @@ export function main({ argv = process.argv.slice(2), env = process.env, cwd = pr
       // the log is a convenience; never let it trap a run
     }
   };
+  // S-53: written before anything else, so "the hook never ran" and "the hook was cut off" look different.
+  log(`started (issue ${n || "?"}, phase ${phase || "?"}, ${env.RUNNER_TEMP ? "RUNNER_TEMP set" : "RUNNER_TEMP not set; logging to /tmp"})`);
   try {
     if (!phase || !n) {
       log("no phase or issue; allowing the stop");

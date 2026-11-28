@@ -7,6 +7,9 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkPhase, contradictionComment } from "./check-phase.mjs";
+import { logRun, rowFromEnv } from "./log-comment.mjs";
+import { backNotes, decideReview, REVIEW_MARKER } from "./decide-review.mjs";
+import { LABEL, labelGrantedByOwner } from "./allow-workflows.mjs";
 import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mjs";
 import { runCheck, scopedChangedFiles, sliceEvidence } from "./evidence.mjs";
 import { loadModels, resolveModel } from "./phase-model.mjs";
@@ -84,6 +87,8 @@ const TOOLS_BY_PHASE = {
   structure: [...TOOLS.base, ...TOOLS.issue],
   plan: [...TOOLS.base, ...TOOLS.issue],
   implement: [...TOOLS.base, ...TOOLS.issue, ...TOOLS.web, ...TOOLS.build, ...TOOLS.subagents],
+  // S-54: reads the PR, runs the built-in /code-review (which comments on the PR), writes review.md.
+  review: [...TOOLS.base, ...TOOLS.issue, ...TOOLS.subagents, "SlashCommand", "Bash(gh pr view:*)", "Bash(gh pr diff:*)", "Bash(gh pr comment:*)", "Bash(gh api:*)"],
 };
 
 /**
@@ -122,7 +127,12 @@ function prepare() {
   const remove = labelNames(issue).filter(
     (l) => (l.startsWith("phase:") && l !== `phase:${phase}`) || ["ready", "needs-clarification", "awaiting-approval", "blocked"].includes(l),
   );
-  editLabels(n, { add: ["in-progress", `phase:${phase}`], remove });
+  // S-55: a story running ahead runs Questions and Research only, and never takes the lock.
+  const runAhead = labelNames(issue).includes("run-ahead");
+  if (runAhead && phase !== "questions" && phase !== "research") throw new Error(`#${n} is running ahead; only Questions and Research may run until the lock frees`);
+  editLabels(n, { add: runAhead ? [`phase:${phase}`] : ["in-progress", `phase:${phase}`], remove });
+  // S-55: an autopilot story in Implement lets the next story run ahead; the picker decides.
+  if (phase === "implement" && isAutopilot(issue) && !runAhead) dispatch({});
 
   // For the Stop hook (stop-check.mjs, S-62), which has no API access. Research never sees the
   // story, so it gets the criteria's ids and kinds only.
@@ -178,11 +188,14 @@ function prepare() {
     .replaceAll("{{ISSUE}}", String(n))
     .replaceAll("{{DIR}}", dir)
     .replaceAll("{{BRANCH}}", branch)
-    .replaceAll("{{BASE}}", base);
+    .replaceAll("{{BASE}}", base)
+    .replaceAll("{{PR}}", phase === "review" ? String(findPr()?.number ?? "the story's PR") : "{{PR}}");
 
   setOutput("branch", branch);
   setOutput("slice", sliceInfo ? sliceInfo.k : "");
   setOutput("canary", isCanary(issue) ? "true" : "false");
+  // S-56: workflows open only for Implement of a story whose allow:workflows label the owner added.
+  setOutput("allow_workflows", phase === "implement" && workflowsAllowed() ? "true" : "false");
   setOutput("last_slice", sliceInfo && sliceInfo.k === sliceInfo.total ? "true" : "false");
 
   // The phase's model (S-41), from main's models.json. A `model` dispatch input overrides it for one run.
@@ -333,6 +346,27 @@ function autoRevisedBefore() {
   return comments.some((c) => c.body.startsWith(AUTO_REVISE_MARK));
 }
 
+/** S-56: the story has allow:workflows, the owner added it (events API), and it isn't on autopilot. */
+function workflowsAllowed() {
+  const labels = labelNames(issue);
+  if (!labels.includes(LABEL) || labels.includes("autopilot")) return false;
+  const events = ghJson(["api", `repos/{owner}/{repo}/issues/${n}/events?per_page=100`]) || [];
+  return labelGrantedByOwner(events, process.env.GITHUB_REPOSITORY_OWNER || "");
+}
+
+/** How many earlier Review runs on this story were blocking (S-54: one fix round, then the owner). */
+function priorBlockingReviews() {
+  const { comments } = ghJson(["issue", "view", String(n), "--json", "comments"]);
+  return comments.filter((c) => (c.body || "").includes(REVIEW_MARKER("blocking"))).length;
+}
+
+/** The other story holding the serial lock (in-progress, not a canary), or null. */
+function lockHolder(self) {
+  const open = ghJson(["issue", "list", "--state", "open", "--label", "in-progress", "--json", "number,labels"]) || [];
+  const h = open.find((i) => i.number !== self && !labelNames(i).includes("canary"));
+  return h ? h.number : null;
+}
+
 function advance() {
   // Every comment names the model this run used (S-41).
   const line = modelLine({ model: process.env.MODEL, effort: process.env.EFFORT });
@@ -341,6 +375,11 @@ function advance() {
   const keepModel = process.env.FACTORY_MODEL || "";
   const result = existsSync(RESULT_FILE) ? JSON.parse(readFileSync(RESULT_FILE, "utf8")) : { ok: false, errors: ["no check result"] };
   const runUrl = `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  try {
+    logRun(n, rowFromEnv(process.env, { phase, attempt, ok: !!result.ok })); // S-55: the story's log comment
+  } catch (e) {
+    console.log(`log comment for #${n} not updated: ${e.message}`);
+  }
 
   if (!result.ok) {
     const list = result.errors.map((e) => `- ${e}`).join("\n");
@@ -388,12 +427,25 @@ function advance() {
         dispatch({ issue: n, phase: "research", notes: "Autopilot: the reviewer did not answer; use the default given for each question." });
       } else if (result.questionsForReviewer) {
         editLabels(n, { add: ["needs-clarification"] });
+        if (!labelNames(issue).includes("run-ahead")) dispatch({}); // S-55: the next story may run ahead meanwhile
         say(`**Questions before research** ([questions.md](${fileUrl("questions.md")})):\n\n${result.questionsForReviewer}\n\nAnswer in a comment, then comment \`/approve\`. Or \`/revise <notes>\` to redo the questions.`);
       } else {
         dispatch({ issue: n, phase: "research" });
       }
       break;
     case "research":
+      if (labelNames(issue).includes("run-ahead")) {
+        // S-55: ran ahead. If the lock is still held, park here (ready again); otherwise take the lock.
+        const holder = lockHolder(n);
+        if (holder) {
+          editLabels(n, { add: ["ready"], remove: [`phase:${phase}`] });
+          say(`**Ran ahead:** Questions and Research are done while #${holder} waits. This story continues at Design when that one finishes.`);
+        } else {
+          editLabels(n, { add: ["in-progress"], remove: ["run-ahead"] });
+          dispatch({ issue: n, phase: "design" });
+        }
+        break;
+      }
       dispatch({ issue: n, phase: "design" });
       break;
     case "design":
@@ -403,6 +455,7 @@ function advance() {
         break;
       }
       editLabels(n, { add: ["awaiting-approval"] });
+      dispatch({}); // S-55: the next story may run ahead while this one waits for approval
       say([
         `**Design discussion is ready for review** (diff in ${pr.url}):`,
         `- [research.md](${fileUrl("research.md")}): the factual map it is built on. Check it for anything wrong or missing.`,
@@ -430,17 +483,36 @@ function advance() {
         dispatch({ issue: n, phase: "implement", slice: nextSlice(progress) });
         break;
       }
+      // S-54: a fresh Review run looks at the finished story before the reviewer does.
+      dispatch({ issue: n, phase: "review" });
+      break;
+    }
+    case "review": {
+      const prior = priorBlockingReviews();
+      const verdict = decideReview({ reviewMd: readText(`${dir}/review.md`), priorBlocking: prior });
+      const link = `[review.md](${fileUrl("review.md")})`;
+      if (verdict.action === "back") {
+        say(`${REVIEW_MARKER("blocking")}**Review found blocking problems** (${link}); Implement fixes them once:\n${verdict.problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}`);
+        dispatch({ issue: n, phase: "implement", slice: String(readProgress()?.slices || 1), notes: backNotes(verdict.problems) });
+        break;
+      }
+      if (verdict.action === "blocked") {
+        editLabels(n, { add: ["blocked"], remove: [`phase:${phase}`] });
+        gh(["issue", "edit", String(n), "--add-assignee", process.env.GITHUB_REPOSITORY_OWNER || ""]);
+        say(`${REVIEW_MARKER("blocking")}Action needed: @${process.env.GITHUB_REPOSITORY_OWNER}, **Review stopped this story** (${link})${verdict.serious?.length ? " with a serious finding" : prior ? ", blocking again after one fix" : ""}:\n${verdict.problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}\n\nFix it on the branch and comment \`/revise <notes>\`, or close the story.`);
+        break;
+      }
       // Marking the PR ready starts its ci run (ready_for_review); drafts skip ci (S-39).
       gh(["pr", "ready", String(pr.number)]);
       gh(["pr", "edit", String(pr.number), "--title", issue.title]);
       editLabels(pr.number, { add: ["ready-to-merge"], remove: ["do-not-merge", ...pr.labels.filter((l) => l.startsWith("phase:"))] });
       editLabels(n, { add: ["in-review"], remove: ["in-progress", `phase:${phase}`] });
       if (auto) {
-        say(`**Autopilot:** ${pr.url} merges into \`${base}\` once \`ci\` passes. Screenshots are on [this run](${runUrl}).`);
+        say(`**Review passed** (${link}). **Autopilot:** ${pr.url} merges into \`${base}\` once \`ci\` passes. Screenshots are on [this run](${runUrl}).`);
         dispatch({ issue: n, phase: "merge" });
         break;
       }
-      say(`**Ready for review:** ${pr.url}\n\nScreenshots (if the story has any) are attached to [this run](${runUrl}) as the \`screenshots\` artifact.`);
+      say(`**Review passed** (${link}). **Ready for review:** ${pr.url}\n\nScreenshots (if the story has any) are attached to the last Implement run as the \`screenshots\` artifact.`);
       dispatch({}); // start the next story, if one is ready and unblocked
       break;
     }

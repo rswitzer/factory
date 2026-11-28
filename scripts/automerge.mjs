@@ -4,6 +4,7 @@
 // nothing deploys until the owner merges that branch into main. It never starts deploy.yml.
 // Refuses to merge when the PR head's implementation.md leaves an acceptance criterion unmet (S-31).
 //   node "$FACTORY_DIR"/scripts/automerge.mjs <issue>
+import { finishLog } from "./log-comment.mjs";
 import { syncBatchPr } from "./batch-summary.mjs";
 import { unmetCriteria } from "./check-phase.mjs";
 import {
@@ -73,6 +74,11 @@ if (verdict === "success") {
   comment(n, mergeComment({ prUrl: pr.url, base, criteria }));
   // The router ignores the App's own pull_request event (S-39), so this is the one place the story finishes.
   completeStory(n, pr.number);
+  try {
+    finishLog(n); // S-55: the usage summary in the story's log comment
+  } catch (e) {
+    console.log(`log summary for #${n} not written: ${e.message}`);
+  }
   // S-48: once the batch's last queued story is in, open (or refresh) the draft batch PR into main.
   try {
     if (base !== (process.env.DEFAULT_BRANCH || "main")) console.log(`batch PR for ${base}: ${syncBatchPr({ branch: base })}`);

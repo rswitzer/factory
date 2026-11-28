@@ -4,7 +4,7 @@
   "type": "module",
   "description": "QRSPI software factory: Claude Code in GitHub Actions, called by projects as a reusable workflow.",
   "scripts": {
-    "test": "node --test \"scripts/**/*.test.mjs\""
+    "test": "node --test \"scripts/**/*.test.mjs\" \"hooks/*.test.mjs\""
   },
   "engines": { "node": ">=24" }
 }

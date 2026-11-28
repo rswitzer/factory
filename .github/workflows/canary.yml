@@ -43,6 +43,11 @@ jobs:
     # Two fixtures run three phases each through the factory's serial queue.
     timeout-minutes: 150
     steps:
+      # S-53: egress monitoring (audit mode; block mode is S-58).
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -68,12 +73,12 @@ jobs:
           permission-actions: write
           permission-contents: write
           permission-issues: write
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.pause.outputs.paused != 'true'
         with:
           ref: ${{ github.event.repository.default_branch }}
           token: ${{ steps.app-token.outputs.token }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.pause.outputs.paused != 'true'
         with:
           node-version: 24

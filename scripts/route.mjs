@@ -4,7 +4,8 @@
 import { readFileSync } from "node:fs";
 import { isPaused } from "./is-paused.mjs";
 import { lintStory } from "./lint-story.mjs";
-import { pickNext } from "./next-story.mjs";
+import { laneFor, pickNext } from "./next-story.mjs";
+import { finishLog } from "./log-comment.mjs";
 import {
   comment,
   completeStory,
@@ -28,14 +29,26 @@ import {
 const name = process.env.GITHUB_EVENT_NAME;
 const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
 
-function emit({ issue = "", phase = "", attempt = 1, notes = "", slice = "", model = "" }, why) {
-  console.log(`route: ${why}${issue ? ` -> #${issue} ${phase}${slice ? ` slice ${slice}` : ""} (attempt ${attempt})` : ""}`);
+function emit({ issue = "", phase = "", attempt = 1, notes = "", slice = "", model = "", lane = "main" }, why) {
+  console.log(`route: ${why}${issue ? ` -> #${issue} ${phase}${slice ? ` slice ${slice}` : ""} (attempt ${attempt}${lane === "ahead" ? ", running ahead" : ""})` : ""}`);
+  // S-55: run-ahead runs (Questions, Research) use their own concurrency lane; everything else is serial.
+  setOutput("lane", lane);
   setOutput("issue", issue);
   setOutput("phase", phase);
   setOutput("attempt", attempt);
   setOutput("notes", notes);
   setOutput("slice", slice);
   setOutput("model", model);
+}
+
+/** The lane for an explicit phase run: "ahead" only for Questions or Research of a run-ahead story. */
+function laneOf(n, phase) {
+  if (phase !== "questions" && phase !== "research") return "main";
+  try {
+    return laneFor({ phase, runAhead: labelNames(getIssue(Number(n))).includes("run-ahead") });
+  } catch {
+    return "main";
+  }
 }
 
 /** True when a later phase sent the story back with docs/qrspi/<n>/needs-revision.md. */
@@ -73,7 +86,7 @@ function pick(why) {
     if (!cache.has(n)) cache.set(n, isClosedState(ghJson(["issue", "view", String(n), "--json", "state"]).state));
     return cache.get(n);
   };
-  const { issue, reason, refused = [] } = pickNext(open, isClosed);
+  const { issue, reason, refused = [], runAhead = false, resume = false, phase = "questions" } = pickNext(open, isClosed);
   for (const r of refused) {
     // S-40: autopilot needs a feature branch to merge into. Refuse, once (blocked stories aren't candidates).
     editLabels(r.number, { add: ["blocked"] });
@@ -81,13 +94,24 @@ function pick(why) {
   }
   // S-46: claim the story before emitting it. Route runs are serialized (concurrency: factory-route),
   // so the next one sees the in-progress lock and picks nothing.
-  if (issue) editLabels(issue, { add: ["in-progress"] });
-  emit(issue ? { issue, phase: "questions" } : {}, `${why}; picker: ${reason}`);
+  // S-55: a run-ahead story is labeled run-ahead, not in-progress, so it never holds the lock; when
+  // the lock frees it takes the lock and resumes at Design.
+  if (issue && runAhead) editLabels(issue, { add: ["run-ahead"] });
+  else if (issue && resume) editLabels(issue, { add: ["in-progress"], remove: ["run-ahead"] });
+  else if (issue) editLabels(issue, { add: ["in-progress"] });
+  emit(issue ? { issue, phase, lane: laneFor({ phase, runAhead }) } : {}, `${why}; picker: ${reason}`);
 }
 
 if (isPaused()) {
   // S-59: the workflow skips this step when paused; this is the backstop. Start nothing, touch nothing.
   emit({}, "paused: FACTORY_PAUSED is true; starting nothing");
+  process.exit(0);
+}
+if (name === "issues" && event.action !== "unlabeled" && event.label?.name === "allow:workflows" && !isOwnEvent(name, event) && (event.sender?.login || "").toLowerCase() !== (event.repository?.owner?.login || process.env.GITHUB_REPOSITORY_OWNER || "").toLowerCase()) {
+  // S-56: only the owner may open a story's workflows. Anyone else's label comes straight off.
+  editLabels(event.issue.number, { remove: ["allow:workflows"] });
+  comment(event.issue.number, `\`allow:workflows\` was removed: only the repo owner can add it (S-56).`);
+  emit({}, `removed allow:workflows added by ${event.sender?.login || "unknown"}`);
   process.exit(0);
 }
 if (!isAllowedSender(name, event)) {
@@ -111,7 +135,7 @@ ensureLabels();
 if (name === "workflow_dispatch") {
   const i = event.inputs || {};
   if (i.issue && i.phase === "merge" && !isAutopilot(getIssue(Number(i.issue)))) emit({}, `#${i.issue} is not on autopilot; not merging`);
-  else if (i.issue && i.phase) emit({ issue: i.issue, phase: i.phase, attempt: Number(i.attempt || 1), notes: i.notes || "", slice: i.slice || "", model: i.model || "" }, "dispatch");
+  else if (i.issue && i.phase) emit({ issue: i.issue, phase: i.phase, attempt: Number(i.attempt || 1), notes: i.notes || "", slice: i.slice || "", model: i.model || "", lane: laneOf(i.issue, i.phase) }, "dispatch");
   else pick("dispatch without an issue");
 } else if (name === "issues" && event.label?.name === "autopilot") {
   // Autopilot added to a story that is parked at a gate: take the defaults and carry on.
@@ -167,6 +191,11 @@ if (name === "workflow_dispatch") {
     emit({}, `PR #${event.pull_request.number} merged early; #${n} stays open`);
   } else if (n) {
     completeStory(n, event.pull_request.number);
+    try {
+      finishLog(n); // S-55: the usage summary
+    } catch (e) {
+      console.log(`log summary for #${n} not written: ${e.message}`);
+    }
     pick(`PR #${event.pull_request.number} merged`);
   } else {
     pick(`PR #${event.pull_request.number} merged`);
@@ -189,7 +218,7 @@ if (name === "workflow_dispatch") {
     } else if (/^\/approve\b/.test(body)) {
       if (labels.includes("needs-clarification") && phase === "questions") {
         editLabels(n, { remove: ["needs-clarification"] });
-        emit({ issue: n, phase: "research" }, "questions answered");
+        emit({ issue: n, phase: "research", lane: laneFor({ phase: "research", runAhead: labels.includes("run-ahead") }) }, "questions answered");
       } else if (labels.includes("awaiting-approval") && phase === "design" && !hasRevisionFile(n)) {
         editLabels(n, { remove: ["awaiting-approval"] });
         emit({ issue: n, phase: "structure" }, "design approved");

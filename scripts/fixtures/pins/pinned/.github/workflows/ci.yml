@@ -1,0 +1,11 @@
+name: ci
+on: [push]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/local
+      - uses: docker://example/tool@sha256:023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+  b:
+    uses: owner/factory/.github/workflows/factory.yml@6c9a7be898d45fc4f4b9c56814df2e5d0f10eab4 # v0.1.0

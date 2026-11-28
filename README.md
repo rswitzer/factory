@@ -6,10 +6,13 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
 - `.github/workflows/factory.yml`, `reconcile.yml`, `canary.yml`: reusable workflows (`on: workflow_call`).
 - `scripts/`: the router, picker, phase runner and checks (`node --test "scripts/**/*.test.mjs"`); `scripts/models.json` picks each phase's model.
 - `phases/`: the six phase prompts.
-- `templates/`: files a project copies (issue templates, the Stop hook in `claude-settings.json`).
+- `hooks/`: the factory's Claude Code hooks (`hooks.json`): the PreToolUse guard, format and lint plus project rules after edits, and the Stop check. Every factory run loads them.
+- `templates/`: files a project copies (the issue templates).
 - `docs/`: how the factory works (`factory.md`), the runbook and the security notes. They use the first project as the example.
 
 ## Using it in a project
+**Quick start:** install this repo as a Claude Code plugin (`.claude-plugin/plugin.json`: the hooks and `/factory-init`), then run `/factory-init` in the project. It writes the issue templates, `.github/factory.config.json`, a `project-context.md` stub, the pinned `factory.yml` and `reconcile.yml` callers, `dependabot.yml` and `.npmrc` (only files that don't exist yet, so a second run changes nothing), creates the labels, and lists the manual steps below. `--dry-run` shows what it would do.
+
 1. Install the factory GitHub App on the project repo. Set the repo variable `FACTORY_APP_ID` and the secrets `FACTORY_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`.
 2. Add a caller, pinned to a commit with its version in a comment:
 
@@ -32,6 +35,7 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
          app_id: ${{ vars.FACTORY_APP_ID }}
          paused: ${{ vars.FACTORY_PAUSED }}
          bot_login: my-factory[bot]
+         wf_app_id: ${{ vars.FACTORY_WF_APP_ID }} # optional: the second App for allow:workflows stories
        secrets: inherit
    ```
 
@@ -52,7 +56,14 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
 
    An invalid file stops the run with every problem listed.
 4. Add `.claude/factory/project-context.md`: the stack, the design rules, the paths and the doc sites that every phase prompt should know. The factory reads it, and the config, from the project's default branch, so a story can't change its own rules.
-5. Copy `templates/claude-settings.json` to `.claude/settings.json` for the Stop check, and the issue templates to `.github/ISSUE_TEMPLATE/`.
+5. Copy the issue templates to `.github/ISSUE_TEMPLATE/`. The hooks (the guard, format and lint, project rules, the Stop check) come with every factory run from `hooks/hooks.json`; a project needs no hook settings of its own. Projects upgrading from v0.1.0 remove the Stop hook from their `.claude/settings.json`, or it runs twice.
+
+## Supply chain
+The factory holds itself to this, and projects get the checks:
+- **Exact versions and a cooldown.** `.npmrc` has `save-exact=true` and `min-release-age=7`. `scripts/check-lockfile-age.mjs` fails when a dependency isn't an exact version, a locked package doesn't come from the npm registry, or a version is under 7 days old. The only bypass is a Dependabot PR the owner labeled `allow-fresh` (pass `PR_AUTHOR` and `PR_LABELS`).
+- **Pinned actions.** `scripts/check-pins.mjs` fails on any `uses:` that isn't a full commit SHA with a `# vX.Y.Z` comment, or a Docker image without an `@sha256` digest. Tools fetched in a step are checked against their published SHA-256 (see actionlint in `ci.yml`).
+- **Dependabot** (`.github/dependabot.yml`): weekly, `cooldown.default-days: 7`, minor and patch grouped. In a project, it also moves the factory pin forward.
+- Projects run both checks from the pinned factory in their `ci`, the same way as the protected-paths check. Turn on Settings → Actions → "Require actions to be pinned to a full-length commit SHA".
 
 ## Versions
 Semver tags. Projects pin the commit SHA of a tag and move it forward on purpose.

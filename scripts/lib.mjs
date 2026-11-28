@@ -5,7 +5,7 @@ import { appendFileSync } from "node:fs";
 
 // Stories branch from and merge into the default branch, which is the live site (ADR-014).
 export const BASE_BRANCH = process.env.BASE_BRANCH || "main";
-export const PHASES = ["questions", "research", "design", "structure", "plan", "implement"];
+export const PHASES = ["questions", "research", "design", "structure", "plan", "implement", "review"];
 export const MAX_ATTEMPTS = 3;
 export const STATUS_LABELS = [
   "ready",
@@ -27,6 +27,8 @@ export const LABELS = {
   blocked: ["ff004d", "3 failed attempts or an external blocker; needs the reviewer"],
   manual: ["83769c", "Touches workflows or settings; done in an interactive session"],
   done: ["5f574f", "Merged"],
+  "allow:workflows": ["d93f0b", "May change .github/workflows/ (not the factory's callers); only when the owner adds it; never on autopilot (S-56)"],
+  "run-ahead": ["bfdadc", "Questions and Research ran while another story waited (S-55); it continues when the lock frees"],
   canary: ["c2c3c7", "A factory canary (S-61); the picker, linter and watchdog ignore it"],
   "escaped-defect": ["ff004d", "A problem that got past the factory's checks (S-45); see the template"],
   "do-not-merge": ["ff004d", "Story PR still in QRSPI; review the notes, but don't merge yet"],
@@ -37,6 +39,7 @@ export const LABELS = {
   "phase:design": ["c2c3c7", "QRSPI: Design discussion"],
   "phase:structure": ["c2c3c7", "QRSPI: Structure outline"],
   "phase:plan": ["c2c3c7", "QRSPI: Plan"],
+  "phase:review": ["c2c3c7", "Review after Implement (S-54)"],
   "phase:implement": ["c2c3c7", "QRSPI: Implement"],
 };
 
