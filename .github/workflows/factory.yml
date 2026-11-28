@@ -95,12 +95,12 @@ jobs:
           permission-contents: read
           permission-issues: write
           permission-pull-requests: read
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.pause.outputs.paused != 'true'
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.pause.outputs.paused != 'true'
         with:
           node-version: 24
@@ -170,7 +170,7 @@ jobs:
       # The App token is the push credential, so the story branch's pushes start ci on its PR.
       - name: Check out the base branch (the story branch is set up below)
         if: steps.pause.outputs.paused != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.BASE_BRANCH }}
           fetch-depth: 0
@@ -185,11 +185,11 @@ jobs:
           git config user.name "factory[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.pause.outputs.paused != 'true' && (hashFiles('.nvmrc') != '')
         with:
           node-version-file: .nvmrc
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.pause.outputs.paused != 'true' && (hashFiles('.nvmrc') == '')
         with:
           node-version: 24
@@ -231,7 +231,7 @@ jobs:
       - name: Claude works the phase
         if: steps.pause.outputs.paused != 'true'
         id: claude
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
         timeout-minutes: 30
         continue-on-error: true
         with:
@@ -263,7 +263,7 @@ jobs:
       # S-61: a canary keeps the Claude step's transcript (tool calls) so check-canary can audit it.
       - name: Keep the canary's transcript
         if: steps.pause.outputs.paused != 'true' && (always() && steps.prep.outputs.canary == 'true' && steps.claude.outputs.execution_file != '')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: canary-exec-${{ env.ISSUE }}-${{ env.PHASE }}-${{ env.ATTEMPT }}
           path: ${{ steps.claude.outputs.execution_file }}
@@ -297,7 +297,7 @@ jobs:
 
       - name: Upload screenshots
         if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && steps.verify.outputs.ok == 'true' && hashFiles('screenshots/**') != '')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: screenshots
           path: screenshots/
@@ -371,12 +371,12 @@ jobs:
           permission-contents: write
           permission-issues: write
           permission-pull-requests: write
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.pause.outputs.paused != 'true'
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.pause.outputs.paused != 'true'
         with:
           node-version: 24
