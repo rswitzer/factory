@@ -26,12 +26,12 @@ permissions:
   contents: read
   id-token: write
 
-concurrency:
-  group: reconcile
-  cancel-in-progress: false
-
 jobs:
   reconcile:
+    # Job-level: a reusable workflow's own concurrency must not share the caller's group (#100).
+    concurrency:
+      group: reconcile
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
