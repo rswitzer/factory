@@ -8,7 +8,8 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 
 const ROOT = new URL("..", import.meta.url).pathname;
-const WORDS = /rswitzer|astro|phosphor|pico-8/i;
+// The factory's own repo name (`rswitzer/factory`, for callers /factory-init writes) is allowed.
+const WORDS = /rswitzer(?!\/factory\b)|astro|phosphor|pico-8/i;
 const SKIP = new Set([".git", "node_modules", "docs", "README.md", "no-project-words.test.mjs"]);
 
 function files(dir) {

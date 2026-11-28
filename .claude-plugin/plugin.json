@@ -1,0 +1,7 @@
+{
+  "name": "factory",
+  "version": "0.2.0",
+  "description": "QRSPI software factory: the guard, format-and-lint and project-rule hooks, the Stop check, and /factory-init to set up a project.",
+  "hooks": "./hooks/hooks.json",
+  "commands": "./commands"
+}
