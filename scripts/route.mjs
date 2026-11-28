@@ -107,6 +107,13 @@ if (isPaused()) {
   emit({}, "paused: FACTORY_PAUSED is true; starting nothing");
   process.exit(0);
 }
+if (name === "issues" && event.action !== "unlabeled" && event.label?.name === "allow:workflows" && !isOwnEvent(name, event) && (event.sender?.login || "").toLowerCase() !== (event.repository?.owner?.login || process.env.GITHUB_REPOSITORY_OWNER || "").toLowerCase()) {
+  // S-56: only the owner may open a story's workflows. Anyone else's label comes straight off.
+  editLabels(event.issue.number, { remove: ["allow:workflows"] });
+  comment(event.issue.number, `\`allow:workflows\` was removed: only the repo owner can add it (S-56).`);
+  emit({}, `removed allow:workflows added by ${event.sender?.login || "unknown"}`);
+  process.exit(0);
+}
 if (!isAllowedSender(name, event)) {
   // S-60: only the owner (and the factory App) can steer the factory with labels and comments.
   emit({}, `ignored: ${name} from ${event.sender?.login || "unknown"}, who isn't on the allow-list`);

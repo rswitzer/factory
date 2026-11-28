@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { checkPhase, contradictionComment } from "./check-phase.mjs";
 import { logRun, rowFromEnv } from "./log-comment.mjs";
 import { backNotes, decideReview, REVIEW_MARKER } from "./decide-review.mjs";
+import { LABEL, labelGrantedByOwner } from "./allow-workflows.mjs";
 import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mjs";
 import { runCheck, scopedChangedFiles, sliceEvidence } from "./evidence.mjs";
 import { loadModels, resolveModel } from "./phase-model.mjs";
@@ -193,6 +194,8 @@ function prepare() {
   setOutput("branch", branch);
   setOutput("slice", sliceInfo ? sliceInfo.k : "");
   setOutput("canary", isCanary(issue) ? "true" : "false");
+  // S-56: workflows open only for Implement of a story whose allow:workflows label the owner added.
+  setOutput("allow_workflows", phase === "implement" && workflowsAllowed() ? "true" : "false");
   setOutput("last_slice", sliceInfo && sliceInfo.k === sliceInfo.total ? "true" : "false");
 
   // The phase's model (S-41), from main's models.json. A `model` dispatch input overrides it for one run.
@@ -341,6 +344,14 @@ const AUTO_REVISE_MARK = "**Autopilot: design sent back.**";
 function autoRevisedBefore() {
   const { comments } = ghJson(["issue", "view", String(n), "--json", "comments"]);
   return comments.some((c) => c.body.startsWith(AUTO_REVISE_MARK));
+}
+
+/** S-56: the story has allow:workflows, the owner added it (events API), and it isn't on autopilot. */
+function workflowsAllowed() {
+  const labels = labelNames(issue);
+  if (!labels.includes(LABEL) || labels.includes("autopilot")) return false;
+  const events = ghJson(["api", `repos/{owner}/{repo}/issues/${n}/events?per_page=100`]) || [];
+  return labelGrantedByOwner(events, process.env.GITHUB_REPOSITORY_OWNER || "");
 }
 
 /** How many earlier Review runs on this story were blocking (S-54: one fix round, then the owner). */

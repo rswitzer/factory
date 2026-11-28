@@ -33,7 +33,10 @@ export function check({ tool, input = {}, env = {}, cwd = process.cwd(), lockfil
   const inPhase = Boolean(phase);
 
   // 1. Protected paths
-  if (FILE_TOOLS.includes(tool) && isProtected(path, env)) return { rule: "protected-paths", reason: `${path} is a protected path (.github/, .claude/, .npmrc, the factory and its hooks). Stories labeled manual change these in a session.` };
+  // S-56: an allow:workflows story (the workflow checked the owner added the label) may change the
+  // project's own workflows; the factory's callers, hook config and everything else stay protected.
+  const openWorkflow = env.ALLOW_WORKFLOWS === "1" && /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) && !/^\.github\/workflows\/(factory|reconcile|canary)\.ya?ml$/.test(path);
+  if (FILE_TOOLS.includes(tool) && isProtected(path, env) && !openWorkflow) return { rule: "protected-paths", reason: `${path} is a protected path (.github/, .claude/, .npmrc, the factory and its hooks). Stories labeled manual change these in a session.` };
   if (cmd && WRITE_VERB.test(cmd) && /(^|[\s"'=/])(\.github\/|\.claude\/|\.npmrc\b|hooks\/hooks\.json)/.test(cmd)) return { rule: "protected-paths", reason: "this shell command writes to a protected path (.github/, .claude/, .npmrc or the hook config)." };
 
   // 2. Phase scope (when a phase is set)

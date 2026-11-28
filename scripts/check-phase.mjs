@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isOpenWorkflow } from "./allow-workflows.mjs";
 import { loadConfig } from "./config.mjs";
 import {
   BASE_BRANCH,
@@ -73,7 +74,7 @@ const REF = { test: (l) => (REF_CACHE ??= refPattern(loadConfig().fileExtensions
  *   { k, total, commits: subjects of the slice's commits, changed: files the slice changed,
  *     checks: [{ name, ok, output }] for the commands the workflow ran (checkpoint, full gate) }
  */
-export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, slice = null }) {
+export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, slice = null, allowWorkflows = process.env.ALLOW_WORKFLOWS === "1" }) {
   const errors = [];
   const result = { phase, ok: false, errors, questionsForReviewer: "" };
   const dir = `docs/qrspi/${issueNumber}`;
@@ -83,7 +84,8 @@ export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, s
   }
 
   // Guardrails on what each phase may change (relative to the base branch).
-  const workflowEdits = changedFiles.filter((f) => f.startsWith(".github/"));
+  // S-56: an allow:workflows story's Implement may change the project's own workflows.
+  const workflowEdits = changedFiles.filter((f) => f.startsWith(".github/") && !(allowWorkflows && phase === "implement" && isOpenWorkflow(f)));
   if (workflowEdits.length) errors.push(`the factory must not change .github/: ${workflowEdits.join(", ")}`);
   if (phase !== "implement") {
     const outside = changedFiles.filter((f) => !f.startsWith(`${dir}/`));

@@ -5,15 +5,20 @@
 // diff touches a protected path and the story isn't labeled `manual`. ci runs it on story PRs.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { isOpenWorkflow, LABEL } from "./allow-workflows.mjs";
 
 export const PROTECTED = [".github/", ".claude/", ".npmrc"];
 
 export const isProtected = (file) => PROTECTED.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
 
-/** The protected files in `files`, or [] when the story may touch them (labeled `manual`). */
+/**
+ * The protected files in `files`, or [] when the story may touch them (labeled `manual`). An
+ * `allow:workflows` story may change the project's own workflows, not the factory's callers (S-56).
+ */
 export function protectedViolations(files, labels) {
   if (labels.includes("manual")) return [];
-  return files.filter(isProtected);
+  const open = labels.includes(LABEL) ? isOpenWorkflow : () => false;
+  return files.filter((f) => isProtected(f) && !open(f));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
