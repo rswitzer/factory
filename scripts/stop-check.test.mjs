@@ -190,10 +190,12 @@ test("stop-check: does nothing without FACTORY_RUN=1, and allows when it can't j
 });
 
 test("settings: the Stop hook runs only with FACTORY_RUN=1", () => {
-  const settings = JSON.parse(readFileSync(new URL("../templates/claude-settings.json", import.meta.url), "utf8"));
+  // S-53: the Stop check ships in the factory's hooks/hooks.json; the workflow swaps in $FACTORY_DIR.
+  const settings = JSON.parse(readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
   const hooks = settings.hooks.Stop.flatMap((h) => h.hooks);
   assert.equal(hooks.length, 1);
-  const { command, timeout } = hooks[0];
+  const { timeout } = hooks[0];
+  const command = hooks[0].command.replaceAll("${CLAUDE_PLUGIN_ROOT}", "$FACTORY_DIR");
   assert.match(command, /stop-check\.mjs/);
   assert.ok(timeout >= 600);
   // Stub the script under a fake FACTORY_DIR and record whether it ran.

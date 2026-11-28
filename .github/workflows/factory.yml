@@ -71,6 +71,11 @@ jobs:
       model: ${{ steps.route.outputs.model }}
       lane: ${{ steps.route.outputs.lane }}
     steps:
+      # S-53: egress monitoring (audit mode; block mode is S-58).
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -128,6 +133,11 @@ jobs:
       # Turns on the Stop hook in .claude/settings.json (stop-check.mjs, S-62).
       FACTORY_RUN: "1"
     steps:
+      # S-53: egress monitoring (audit mode; block mode is S-58).
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -226,6 +236,16 @@ jobs:
           echo "built $base into .base-dist"
 
       # The Stop hook lets the run end once the Claude step has run 25 of its 30 minutes.
+      # S-53: the factory's hooks (hooks/hooks.json, the plugin's own) for this run: the guard,
+      # format-and-lint and project rules after edits, and the Stop check.
+      - name: Write the factory's hook settings
+        if: steps.pause.outputs.paused != 'true'
+        id: hooks
+        run: |
+          out="$RUNNER_TEMP/factory-settings.json"
+          sed "s#\${CLAUDE_PLUGIN_ROOT}#$FACTORY_DIR#g" "$FACTORY_DIR/hooks/hooks.json" > "$out"
+          echo "path=$out" >> "$GITHUB_OUTPUT"
+
       - name: Note when the Claude step starts
         if: steps.pause.outputs.paused != 'true'
         run: echo "FACTORY_CLAUDE_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -246,6 +266,7 @@ jobs:
           # The phase's model and effort come from scripts/models.json (S-41).
           claude_args: >-
             --max-turns 80
+            --settings ${{ steps.hooks.outputs.path }}
             --model ${{ steps.prep.outputs.model }}
             ${{ steps.prep.outputs.effort != '' && format('--effort {0}', steps.prep.outputs.effort) || '' }}
             --allowedTools "${{ steps.prep.outputs.allowed_tools }}"
@@ -254,6 +275,8 @@ jobs:
           GH_TOKEN: ${{ env.PHASE != 'research' && steps.agent-token.outputs.token || '' }}
           # The Stop hook checks this Implement slice.
           SLICE: ${{ steps.prep.outputs.slice }}
+          # S-53: the guard lets the agent push this branch only.
+          STORY_BRANCH: ${{ steps.prep.outputs.branch }}
           # Research's sub-agents run on the research_subagent model; empty for other phases.
           CLAUDE_CODE_SUBAGENT_MODEL: ${{ steps.prep.outputs.subagent_model }}
           CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ steps.prep.outputs.subagent_model != '' && '1' || '' }}
@@ -349,6 +372,11 @@ jobs:
       group: factory-merge
       cancel-in-progress: false
     steps:
+      # S-53: egress monitoring (audit mode; block mode is S-58).
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -397,6 +425,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # S-53: egress monitoring (audit mode; block mode is S-58).
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.

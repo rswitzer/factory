@@ -44,7 +44,10 @@ test("workflows: every job checks out the factory, runs the pause switch, and gu
     assert.ok(jobs.length >= 1, file);
     for (const job of jobs) {
       const name = job.match(/^\s*([a-z][\w-]*):/)[1];
-      const steps = job.split(/\n(?=      - )/).slice(1);
+      const all = job.split(/\n(?=      - )/).slice(1);
+      // S-53: Harden-Runner (egress audit) comes first, with no secret and no condition.
+      assert.match(all[0], /name: Harden the runner\n\s+uses: step-security\/harden-runner@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+egress-policy: audit/, `${file} ${name}: Harden-Runner first`);
+      const steps = all.slice(1);
       // #100: the first step checks out this repo at the caller's pinned commit (OIDC), and does nothing else.
       assert.match(steps[0], /name: Check out the factory\n\s+run: \|[\s\S]*job_workflow_sha[\s\S]*FACTORY_DIR=\$dir/, `${file} ${name}: first step`);
       assert.doesNotMatch(steps[0], /\n\s+(uses|env):/, `${file} ${name}: first step uses no action or secret`);

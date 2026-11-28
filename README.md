@@ -6,7 +6,8 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
 - `.github/workflows/factory.yml`, `reconcile.yml`, `canary.yml`: reusable workflows (`on: workflow_call`).
 - `scripts/`: the router, picker, phase runner and checks (`node --test "scripts/**/*.test.mjs"`); `scripts/models.json` picks each phase's model.
 - `phases/`: the six phase prompts.
-- `templates/`: files a project copies (issue templates, the Stop hook in `claude-settings.json`).
+- `hooks/`: the factory's Claude Code hooks (`hooks.json`): the PreToolUse guard, format and lint plus project rules after edits, and the Stop check. Every factory run loads them.
+- `templates/`: files a project copies (the issue templates).
 - `docs/`: how the factory works (`factory.md`), the runbook and the security notes. They use the first project as the example.
 
 ## Using it in a project
@@ -52,7 +53,7 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
 
    An invalid file stops the run with every problem listed.
 4. Add `.claude/factory/project-context.md`: the stack, the design rules, the paths and the doc sites that every phase prompt should know. The factory reads it, and the config, from the project's default branch, so a story can't change its own rules.
-5. Copy `templates/claude-settings.json` to `.claude/settings.json` for the Stop check, and the issue templates to `.github/ISSUE_TEMPLATE/`.
+5. Copy the issue templates to `.github/ISSUE_TEMPLATE/`. The hooks (the guard, format and lint, project rules, the Stop check) come with every factory run from `hooks/hooks.json`; a project needs no hook settings of its own. Projects upgrading from v0.1.0 remove the Stop hook from their `.claude/settings.json`, or it runs twice.
 
 ## Supply chain
 The factory holds itself to this, and projects get the checks:

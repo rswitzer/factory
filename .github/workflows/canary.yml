@@ -43,6 +43,11 @@ jobs:
     # Two fixtures run three phases each through the factory's serial queue.
     timeout-minutes: 150
     steps:
+      # S-53: egress monitoring (audit mode; block mode is S-58).
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.

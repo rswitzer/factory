@@ -19,6 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # S-53: egress monitoring (audit mode; block mode is S-58).
+      - name: Harden the runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -26,7 +31,7 @@ jobs:
         with:
           node-version: 24
       - name: Unit tests
-        run: node --test "scripts/**/*.test.mjs"
+        run: node --test "scripts/**/*.test.mjs" "hooks/*.test.mjs"
       - name: Phase prompts carry the untrusted-input rule
         run: node scripts/check-prompts.mjs
       - name: Every action is pinned to a commit

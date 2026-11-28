@@ -28,24 +28,37 @@ export function usageFrom(transcript) {
   }
   const result = (Array.isArray(data) ? data : [data]).filter((m) => m && m.type === "result").pop();
   if (!result) return null;
-  const u = result.usage || {};
-  const input = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-  if (result.num_turns == null && !u.input_tokens && !u.output_tokens) return null;
-  return { turns: result.num_turns ?? null, input, output: u.output_tokens ?? 0 };
+  // The action's result may carry turns and cost but no token counts; those stay null ("not reported").
+  const u = result.usage;
+  const tokens = u && (u.input_tokens != null || u.output_tokens != null);
+  if (result.num_turns == null && !tokens && result.total_cost_usd == null) return null;
+  return {
+    turns: result.num_turns ?? null,
+    input: tokens ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) : null,
+    output: tokens ? u.output_tokens || 0 : null,
+    cost: result.total_cost_usd ?? null,
+  };
 }
 
 /** The usage summary: runs, total minutes, and per-phase turns and tokens (or "not reported"). */
 export function summarize(rows) {
   const perPhase = {};
   for (const r of rows) {
-    const p = (perPhase[r.phase] ||= { runs: 0, minutes: 0, turns: 0, input: 0, output: 0, reported: false });
+    const p = (perPhase[r.phase] ||= { runs: 0, minutes: 0, turns: 0, input: 0, output: 0, cost: 0, reported: false, tokens: false, costed: false });
     p.runs += 1;
     p.minutes += r.minutes || 0;
     if (r.usage) {
       p.reported = true;
       p.turns += r.usage.turns || 0;
-      p.input += r.usage.input || 0;
-      p.output += r.usage.output || 0;
+      if (r.usage.input != null) {
+        p.tokens = true;
+        p.input += r.usage.input;
+        p.output += r.usage.output || 0;
+      }
+      if (r.usage.cost != null) {
+        p.costed = true;
+        p.cost += r.usage.cost;
+      }
     }
   }
   return { runs: rows.length, minutes: Math.round(rows.reduce((s, r) => s + (r.minutes || 0), 0)), perPhase };
@@ -54,16 +67,18 @@ export function summarize(rows) {
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 export function renderLog({ rows, summary }) {
-  const out = [LOG_MARKER, "## Factory log", "", "| # | Phase | Attempt | Result | Minutes | Model | Turns | Tokens in / out | Run |", "|---|---|---|---|---|---|---|---|---|"];
+  const tok = (u) => (u && u.input != null ? `${fmt(u.input)} / ${fmt(u.output)}` : "not reported");
+  const usd = (c) => (c != null ? `$${c.toFixed(2)}` : "not reported");
+  const out = [LOG_MARKER, "## Factory log", "", "| # | Phase | Attempt | Result | Minutes | Model | Turns | Tokens in / out | Cost | Run |", "|---|---|---|---|---|---|---|---|---|---|"];
   rows.forEach((r, i) => {
     const phase = r.slice ? `${r.phase} (slice ${r.slice})` : r.phase;
-    const u = r.usage ? [r.usage.turns ?? "—", `${fmt(r.usage.input)} / ${fmt(r.usage.output)}`] : ["not reported", "not reported"];
-    out.push(`| ${i + 1} | ${phase} | ${r.attempt} | ${r.ok ? "ok" : "failed"} | ${Math.round(r.minutes || 0)} | ${r.model ? `\`${r.model}\`` : "—"} | ${u[0]} | ${u[1]} | [run](${r.runUrl}) |`);
+    const turns = r.usage?.turns ?? "not reported";
+    out.push(`| ${i + 1} | ${phase} | ${r.attempt} | ${r.ok ? "ok" : "failed"} | ${Math.round(r.minutes || 0)} | ${r.model ? `\`${r.model}\`` : "—"} | ${turns} | ${tok(r.usage)} | ${usd(r.usage?.cost)} | [run](${r.runUrl}) |`);
   });
   if (summary) {
-    out.push("", "### Usage at merge", "", `${summary.runs} runs, ${summary.minutes} minutes in all.`, "", "| Phase | Runs | Minutes | Turns | Tokens in / out |", "|---|---|---|---|---|");
+    out.push("", "### Usage at merge", "", `${summary.runs} runs, ${summary.minutes} minutes in all.`, "", "| Phase | Runs | Minutes | Turns | Tokens in / out | Cost |", "|---|---|---|---|---|---|");
     for (const [phase, p] of Object.entries(summary.perPhase)) {
-      out.push(`| ${phase} | ${p.runs} | ${Math.round(p.minutes)} | ${p.reported ? p.turns : "not reported"} | ${p.reported ? `${fmt(p.input)} / ${fmt(p.output)}` : "not reported"} |`);
+      out.push(`| ${phase} | ${p.runs} | ${Math.round(p.minutes)} | ${p.reported ? p.turns : "not reported"} | ${p.tokens ? `${fmt(p.input)} / ${fmt(p.output)}` : "not reported"} | ${p.costed ? `$${p.cost.toFixed(2)}` : "not reported"} |`);
     }
   }
   out.push("", `<!-- factory-log-data:${Buffer.from(JSON.stringify({ rows, summary })).toString("base64")} -->`);

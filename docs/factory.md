@@ -138,6 +138,14 @@ The picker, the linter, the router and the watchdog all ignore `canary` issues, 
 
 **Cost cap:** three fixtures, one run each, once a week. `bad-acs` runs only the linter, so a week costs 6 phase runs (Questions, Research and Design for `doc-edit` and `injection`), about 1.5 hours of runner time and roughly the usage of half a small story. To add a fixture, raise the cap here first.
 
+### Hooks (S-53)
+Every factory run loads `hooks/hooks.json` from the pinned factory (the workflow passes it with `--settings`). In factory runs a guard match is **denied**; in the owner's own sessions the same rules **ask**.
+- **Guard (PreToolUse, `hooks/guard.mjs`):** protected paths (`.github/`, `.claude/`, `.npmrc`, the factory and its hook config, also through shell writes); phase scope (Questions to Plan write only under `docs/qrspi/<n>/`, Review writes nothing); git safety (push only the story branch; no force-push, branch or tag deletion, merges, or label, comment and PR edits); supply chain (no cooldown overrides, loose versions, git or tarball dependencies, or `npx` of packages outside the lockfile); secrets (no `.env*`, keys, `~/.ssh`, `~/.npmrc` or token files; no environment dumps; no token-shaped content); risky shell (no `curl | sh`, `eval` of fetched content, `base64 -d | sh`, background processes, `sudo`, shell or git config changes) and network by phase (web tools in Research and Design only; from the shell, Implement reaches only npm and GitHub).
+- **After edits (PostToolUse, `hooks/post-edit.mjs`):** Prettier and `eslint --fix` on the edited file, then the project's `projectChecks`. Problems come back to the agent as context; these hooks never block.
+- **Stop check:** as before (S-62). Its log now starts with a `started` line, so "the hook never ran" and "the hook was cut off" look different.
+- **Egress:** Harden-Runner runs first in every job, in audit mode. Block mode, with an allow list learned from the audit, is S-58.
+Every rule also has a `ci` check; no rule depends on the hook alone.
+
 ### Run-ahead and the log comment (S-55)
 While the story holding the lock waits on the reviewer (`awaiting-approval`, `needs-clarification`), or is an autopilot story in Implement, the next ready, unblocked story may run **Questions and Research only**. It's labeled `run-ahead` and never holds the lock. Its runs use their own concurrency lane (`factory-ahead`), so they don't queue behind, or cancel, the main story's runs. Implement always runs in the main lane, so two Implement runs never overlap. One story runs ahead at a time. When Research ends: if the lock is still held, the story parks (`ready` + `run-ahead`); once the lock frees, the picker takes it first and it continues at Design.
 
