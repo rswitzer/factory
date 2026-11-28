@@ -3,7 +3,7 @@ import "./test-env.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkPhase } from "./check-phase.mjs";
-import { parseBlockedBy, parseCriteria, slugify, issueFromBranch } from "./lib.mjs";
+import { LABELS, parseBlockedBy, parseCriteria, slugify, issueFromBranch } from "./lib.mjs";
 import { pickNext } from "./next-story.mjs";
 
 const body = (blocked = "none") => `### User story
@@ -343,4 +343,12 @@ test("route: an event made by the App starts nothing and makes no gh call", asyn
   assert.equal(existsSync(marker), false);
   assert.match(readFileSync(output, "utf8"), /issue(<<|=)/);
   assert.doesNotMatch(readFileSync(output, "utf8"), /issue=\d/);
+});
+
+test("every label fits GitHub's limits (name 50 characters, description 100), or ensureLabels fails with HTTP 422", () => {
+  for (const [name, [color, description]] of Object.entries(LABELS)) {
+    assert.ok(name.length <= 50, `label "${name}" is ${name.length} characters; GitHub allows 50`);
+    assert.ok(description.length <= 100, `label "${name}" description is ${description.length} characters; GitHub allows 100`);
+    assert.match(color, /^[0-9a-f]{6}$/, `label "${name}" color must be six hex digits`);
+  }
 });
