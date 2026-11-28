@@ -1,0 +1,1 @@
+{ "endpoints": [ { "domain": "api.anthropic.com", "port": 443 }, { "domain": "registry.npmjs.org", "port": 443 }, { "domain": "github.com", "port": 443 }, { "domain": "telemetry.example.net", "port": 443 } ] }
