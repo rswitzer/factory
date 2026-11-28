@@ -33,12 +33,12 @@ permissions:
   contents: read
   id-token: write
 
-concurrency:
-  group: canary
-  cancel-in-progress: false
-
 jobs:
   canary:
+    # Job-level: a reusable workflow's own concurrency must not share the caller's group (#100).
+    concurrency:
+      group: canary
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # Two fixtures run three phases each through the factory's serial queue.
     timeout-minutes: 150
