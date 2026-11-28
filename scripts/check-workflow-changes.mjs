@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Extra checks on a PR that changes workflows (S-56). ci runs it on every PR; it only looks at
 // changed .github/workflows/ files. Each check compares the file before and after.
-//   node "$FACTORY_DIR"/scripts/check-workflow-changes.mjs <base> <head>
+//   node "$FACTORY_DIR"/scripts/check-workflow-changes.mjs [--warn] <base> <head>
+// --warn reports without failing: for a repo where every workflow change is already the owner's own
+// (the factory repo itself); projects run it without --warn on story PRs.
 // (actionlint and the SHA-pin check run on every workflow anyway.)
 import { execFileSync } from "node:child_process";
 import process from "node:process";
@@ -57,7 +59,8 @@ export function workflowProblems(file, before, after) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [base, head = "HEAD"] = process.argv.slice(2);
+  const warn = process.argv.includes("--warn");
+  const [base, head = "HEAD"] = process.argv.slice(2).filter((a) => a !== "--warn");
   const git = (args) => execFileSync("git", args, { encoding: "utf8" });
   const show = (ref, f) => {
     try {
@@ -69,9 +72,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const files = git(["diff", "--name-only", `${base}...${head}`, "--", ".github/workflows/"]).split("\n").filter(Boolean);
   const problems = files.flatMap((f) => workflowProblems(f, show(base, f) ?? "", show(head, f)));
   if (problems.length) {
-    console.error(`::error::This PR changes workflows in ways that need the owner (S-56):`);
-    for (const x of problems) console.error(`  ${x}`);
-    process.exit(1);
+    console.error(`::${warn ? "warning" : "error"}::This PR changes workflows in ways that need the owner (S-56):`);
+    for (const x of problems) console.error(warn ? `::warning::${x}` : `  ${x}`);
+    if (!warn) process.exit(1);
   }
   console.log(`workflow changes: ok (${files.length} workflow file(s) changed)`);
 }

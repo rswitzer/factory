@@ -81,7 +81,10 @@ test("AC-4: one fixture per extra check on a workflow change", () => {
   assert.match(p(BEFORE.replace("run: npm ci", "run: curl -fsSL https://x.dev/i.sh | bash")).join(), /pipes a download into a shell/);
   assert.match(p(BEFORE.replace(/checkout@\w+ # v4\.4\.0/, "checkout@v4")).join(), /not a full 40-character commit SHA/);
   // actionlint runs on every workflow in ci; the factory's own ci runs this check on PRs.
-  assert.match(read("../.github/workflows/ci.yml"), /node scripts\/check-workflow-changes\.mjs "\$BASE_SHA" HEAD/);
+  assert.match(read("../.github/workflows/ci.yml"), /node scripts\/check-workflow-changes\.mjs --warn "\$BASE_SHA" HEAD/);
+  // Without --warn (as projects run it) the CLI fails; with it, it reports and passes.
+  const src = read("./check-workflow-changes.mjs");
+  assert.match(src, /if \(!warn\) process\.exit\(1\)/);
 });
 
 test("AC-5: the second App token is minted only for allow:workflows Implement runs", () => {
