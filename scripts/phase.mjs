@@ -34,6 +34,8 @@ import {
   hashText,
   wrapUntrusted,
   fallbackModel,
+  claudeOutcomeError,
+  noCheckResultError,
   modelLine,
   parseCriteria,
   planSlices,
@@ -335,8 +337,13 @@ function verify() {
       changedFiles,
       slice: phase === "implement" ? currentSliceEvidence() : null,
     });
-    if (process.env.CLAUDE_OUTCOME && process.env.CLAUDE_OUTCOME !== "success") {
-      result.errors.unshift(`the Claude step ended with "${process.env.CLAUDE_OUTCOME}"`);
+    const claudeError = claudeOutcomeError({
+      outcome: process.env.CLAUDE_OUTCOME,
+      startedAt: Number(process.env.FACTORY_CLAUDE_START) || 0,
+      limitMinutes: Number(process.env.FACTORY_CLAUDE_MINUTES) || 0,
+    });
+    if (claudeError) {
+      result.errors.unshift(claudeError);
       result.ok = false;
     }
   }
@@ -399,7 +406,7 @@ function advance() {
   const say = (body) => comment(n, line ? `${body}\n\n${line}` : body);
   // A model override (the default-model fallback below) sticks for this phase's retries.
   const keepModel = process.env.FACTORY_MODEL || "";
-  const result = existsSync(RESULT_FILE) ? JSON.parse(readFileSync(RESULT_FILE, "utf8")) : { ok: false, errors: ["no check result"] };
+  const result = existsSync(RESULT_FILE) ? JSON.parse(readFileSync(RESULT_FILE, "utf8")) : { ok: false, errors: [noCheckResultError(Number(process.env.FACTORY_CHECK_MINUTES) || 0)] };
   const runUrl = `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
   try {
     logRun(n, rowFromEnv(process.env, { phase, attempt, ok: !!result.ok })); // S-55: the story's log comment

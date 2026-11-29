@@ -5,12 +5,16 @@
 //   node "$FACTORY_DIR"/scripts/stop-check.mjs <phase>      (registered in .claude/settings.json)
 // Only acts when FACTORY_RUN=1. Lets the stop through after MAX_SEND_BACKS send-backs, or once the
 // Claude step has run LIMIT_MINUTES, so the after-run check and retry take over.
-// Reads: ISSUE, SLICE, STORY_BASE (set by prepare, S-40) or BASE_BRANCH, RUNNER_TEMP, FACTORY_CLAUDE_START (epoch seconds).
+// Reads: ISSUE, SLICE, STORY_BASE (set by prepare, S-40) or BASE_BRANCH, RUNNER_TEMP, FACTORY_CLAUDE_START (epoch seconds),
+// FACTORY_STOP_MINUTES (#29: Claude's limit minus a margin; LIMIT_MINUTES when unset).
+// #29: `stopCheckpoint` in factory.config.json replaces the slice checkpoint here, so a slow UI suite
+// runs once, in the check after the Claude step, instead of eating Claude's budget on every send-back.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkPhase } from "./check-phase.mjs";
+import { loadConfig } from "./config.mjs";
 import { runCheck, scopedChangedFiles, sliceEvidence } from "./evidence.mjs";
 
 export const MAX_SEND_BACKS = 3;
@@ -23,11 +27,11 @@ export const LIMIT_MINUTES = 25;
  * epoch seconds (startedAt may be missing).
  * Returns `{ allow: true, why }` or `{ allow: false, reason, why }`.
  */
-export function decideStop({ phase, n, criteria, git, run, read, state, now, startedAt, slice, branch, base }) {
+export function decideStop({ phase, n, criteria, git, run, read, state, now, startedAt, slice, branch, base, limitMinutes = LIMIT_MINUTES, checkpointOverride = "" }) {
   const sendBacks = state?.sendBacks || 0;
   if (sendBacks >= MAX_SEND_BACKS) return { allow: true, why: `${sendBacks} send-backs already; the after-run check decides` };
-  if (startedAt && now - startedAt > LIMIT_MINUTES * 60) {
-    return { allow: true, why: `more than ${LIMIT_MINUTES} minutes into the Claude step; letting it end so its work is pushed` };
+  if (startedAt && now - startedAt > limitMinutes * 60) {
+    return { allow: true, why: `more than ${limitMinutes} minutes into the Claude step; letting it end so its work is pushed` };
   }
 
   // Work that isn't committed and pushed is lost when the run ends, and the after-run check reads origin.
@@ -60,7 +64,7 @@ export function decideStop({ phase, n, criteria, git, run, read, state, now, sta
     changedFiles: scopedChangedFiles({ phase, n, base, git }),
     slice:
       phase === "implement"
-        ? sliceEvidence({ n, dir, slice, progress, structureMd: read(`${dir}/structure.md`), git, run, install: false })
+        ? sliceEvidence({ n, dir, slice, progress, structureMd: read(`${dir}/structure.md`), git, run, install: false, checkpointOverride })
         : null,
   });
   if (result.needsRevision) return { allow: true, why: "needs-revision.md sends the story back to Design" };
@@ -117,6 +121,12 @@ export function main({ argv = process.argv.slice(2), env = process.env, cwd = pr
     }
     const git = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     const state = readJson(stateFile, { sendBacks: 0 });
+    let checkpointOverride = "";
+    try {
+      checkpointOverride = loadConfig({ cwd }).stopCheckpoint || "";
+    } catch {
+      checkpointOverride = "";
+    }
     const decision = decideStop({
       phase,
       n,
@@ -127,6 +137,8 @@ export function main({ argv = process.argv.slice(2), env = process.env, cwd = pr
       state,
       now,
       startedAt: Number(env.FACTORY_CLAUDE_START) || 0,
+      limitMinutes: Number(env.FACTORY_STOP_MINUTES) || LIMIT_MINUTES,
+      checkpointOverride,
       slice: env.SLICE,
       branch: git(["rev-parse", "--abbrev-ref", "HEAD"]),
       base: `origin/${env.STORY_BASE || env.BASE_BRANCH || "main"}`,

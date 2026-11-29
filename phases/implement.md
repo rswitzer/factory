@@ -35,6 +35,9 @@ Anything that differs from plan.md and why. (or "None")
 ```
 Add each slice's proof to `## How to review` as you go. Commit it with the slice's last step, and push to `{{BRANCH}}`.
 
+## A Review fix round (#29)
+When the run notes say "Review found blocking problems", the slice's steps are already committed. Make only the listed fixes, one commit each (`#{{ISSUE}} step <k>: fix <what>`), update `implementation.md`, run the slice's checkpoint once, push and stop. Don't redo the slice's other steps or re-run commands you don't need: the session has a time limit, and the workflow checks everything again after you stop.
+
 ## The last slice
 The last slice also has the `### Final` steps. Run the full gate: `{{FULL_GATE}}` (the workflow runs it again). Make sure `## How to review` covers every AC.
 

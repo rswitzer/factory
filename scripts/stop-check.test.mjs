@@ -159,6 +159,23 @@ test("stop-check: past 25 minutes of the Claude step the stop is allowed", () =>
   assert.match(late.why, /25 minutes/);
 });
 
+test("stop-check: the cutoff follows FACTORY_STOP_MINUTES (#29)", () => {
+  const f = fixture({ stepSubject: "no step prefix" });
+  assert.equal(decide(f, { startedAt: NOW - 30 * 60, limitMinutes: 40 }).allow, false);
+  const late = decide(f, { startedAt: NOW - 41 * 60, limitMinutes: 40 });
+  assert.equal(late.allow, true);
+  assert.match(late.why, /40 minutes/);
+});
+
+test("stop-check: stopCheckpoint replaces the slice checkpoint in the hook (#29)", () => {
+  ran.length = 0;
+  const d = decide(fixture(), { checkpointOverride: "npm run check" });
+  assert.equal(d.allow, true, d.reason);
+  assert.deepEqual(ran, ["stop checkpoint `npm run check`"]);
+  const failed = decide(fixture(), { checkpointOverride: "npm run check", run: failing });
+  assert.match(failed.reason, /stop checkpoint `npm run check` failed/);
+});
+
 test("stop-check: at most 3 send-backs per run; the 4th stop is allowed (counter file)", () => {
   const f = fixture({ stepSubject: "no step prefix" });
   const tmp = mkdtempSync(join(tmpdir(), "runner-temp-"));

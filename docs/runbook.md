@@ -46,6 +46,21 @@ gh workflow run factory.yml -f issue=<n> -f phase=<questions|research|design|str
 
 - **Release the lock entirely** (give up on the story for now): remove `in-progress`, `blocked` and the `phase:*` label, then `gh workflow run factory.yml` to let the next story start.
 
+## A phase ran out of time
+A phase run has three time limits, set in the project's `.github/factory.config.json` under `limits` (#29):
+
+| Limit | Default | What the story comment says when it's hit |
+|---|---|---|
+| `claudeMinutes`: the Claude step | 45 | "the Claude step hit its N-minute limit before it finished" |
+| `checkMinutes`: the artifact checks after Claude | 20 | "the artifact checks didn't finish: they hit their N-minute limit or were cancelled" |
+| `jobMinutes`: the whole job (at least `claudeMinutes` + 25) | 75 | nothing: the job is cancelled, "Advance the story" doesn't run, and the watchdog marks the story `blocked` |
+
+The Stop hook stops sending work back 5 minutes before `claudeMinutes`, so the agent's work is pushed before the step is killed. Each failure is retried like any other, up to 3 attempts.
+
+- **Slow UI tests use up Claude's time.** Set `stopCheckpoint` to the checkpoint without the UI suite. The hook runs that; the check after Claude still runs the full checkpoint.
+- **"port … is already used" in the checks.** A session killed at its limit left a test server running. List the port in `testPorts` and the workflow frees it before the checks.
+- **Code is green but the story is `blocked`.** Run `ci` on the story branch by hand (`gh workflow run ci.yml --ref story/<n>-…`). If it passes, the failures were the limits: rerun the phase with notes saying the work is done, e.g. `gh workflow run factory.yml -f issue=<n> -f phase=implement -f slice=<k> -f attempt=1 -f notes="…"`.
+
 ## Rotate CLAUDE_CODE_OAUTH_TOKEN and the App key
 **Subscription token** (the watchdog says "subscription token expired"):
 

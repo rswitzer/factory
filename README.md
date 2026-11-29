@@ -53,6 +53,9 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
    | `canary` | `{ "dir": ".github/factory/canary", "allowedHosts": [] }` | Canary fixtures, and extra doc hosts a phase may fetch |
    | `projectChecks` | none | `{ pattern, command }` checks (for the hooks, later) |
    | `botLogin` | none | The App's bot login |
+   | `limits` | `{ "claudeMinutes": 45, "checkMinutes": 20, "jobMinutes": 75 }` | Time limits for a phase run: the Claude step, the checks after it, and the whole job (at least `claudeMinutes` + 25) |
+   | `stopCheckpoint` | none | A lighter checkpoint for the Stop hook inside Claude's budget, e.g. one that leaves out a slow UI suite; the check after Claude still runs the slice's own checkpoint |
+   | `testPorts` | none | Ports the project's test servers use, freed after the Claude step so a leftover server can't fail the checks |
 
    An invalid file stops the run with every problem listed.
 4. Add `.claude/factory/project-context.md`: the stack, the design rules, the paths and the doc sites that every phase prompt should know. The factory reads it, and the config, from the project's default branch, so a story can't change its own rules.

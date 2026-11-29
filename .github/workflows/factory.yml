@@ -77,6 +77,12 @@ jobs:
       slice: ${{ steps.route.outputs.slice }}
       model: ${{ steps.route.outputs.model }}
       lane: ${{ steps.route.outputs.lane }}
+      # #29: the phase job's time limits and test ports, from the project's factory.config.json.
+      claude_minutes: ${{ steps.limits.outputs.claude_minutes }}
+      check_minutes: ${{ steps.limits.outputs.check_minutes }}
+      job_minutes: ${{ steps.limits.outputs.job_minutes }}
+      stop_minutes: ${{ steps.limits.outputs.stop_minutes }}
+      test_ports: ${{ steps.limits.outputs.test_ports }}
     steps:
       # S-53: egress monitoring (audit mode; block mode is S-58).
       - name: Harden the runner
@@ -117,6 +123,10 @@ jobs:
         if: steps.pause.outputs.paused != 'true'
         with:
           node-version: 24
+      - name: Read the time limits
+        id: limits
+        if: steps.pause.outputs.paused != 'true'
+        run: node "$FACTORY_DIR/scripts/limits.mjs"
       - id: route
         if: steps.pause.outputs.paused != 'true'
         env:
@@ -127,7 +137,8 @@ jobs:
     needs: route
     if: needs.route.outputs.issue != '' && needs.route.outputs.phase != 'merge'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # #29: Claude's limit plus the checks and screenshots (limits.jobMinutes, at least claudeMinutes + 25).
+    timeout-minutes: ${{ fromJSON(needs.route.outputs.job_minutes || '75') }}
     # Serial execution: one phase of one story at a time. S-55: Questions and Research of a story
     # running ahead use their own lane, so they never queue behind (or cancel) the main story's runs.
     concurrency:
@@ -257,7 +268,7 @@ jobs:
           git worktree remove --force .base-src
           echo "built $base into .base-dist"
 
-      # The Stop hook lets the run end once the Claude step has run 25 of its 30 minutes.
+      # The Stop hook lets the run end 5 minutes before the Claude step's limit (#29: limits.claudeMinutes).
       # S-53: the factory's hooks (hooks/hooks.json, the plugin's own) for this run: the guard,
       # format-and-lint and project rules after edits, and the Stop check.
       - name: Write the factory's hook settings
@@ -276,7 +287,8 @@ jobs:
         if: steps.pause.outputs.paused != 'true'
         id: claude
         uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
-        timeout-minutes: 30
+        # #29: limits.claudeMinutes from the project's factory.config.json.
+        timeout-minutes: ${{ fromJSON(needs.route.outputs.claude_minutes || '45') }}
         continue-on-error: true
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -299,6 +311,8 @@ jobs:
           GH_TOKEN: ${{ env.PHASE != 'research' && steps.agent-token.outputs.token || '' }}
           # The Stop hook checks this Implement slice.
           SLICE: ${{ steps.prep.outputs.slice }}
+          # #29: when the Stop hook stops sending work back, so the agent pushes before the limit.
+          FACTORY_STOP_MINUTES: ${{ needs.route.outputs.stop_minutes }}
           # S-53: the guard lets the agent push this branch only.
           STORY_BRANCH: ${{ steps.prep.outputs.branch }}
           # S-56: the guard and the Stop check open the project's own workflows for this story.
@@ -306,6 +320,25 @@ jobs:
           # Research's sub-agents run on the research_subagent model; empty for other phases.
           CLAUDE_CODE_SUBAGENT_MODEL: ${{ steps.prep.outputs.subagent_model }}
           CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ steps.prep.outputs.subagent_model != '' && '1' || '' }}
+
+      # #29: a session killed at its time limit can leave a test server running, and the checks below
+      # would then fail with "port already in use". Free the project's testPorts first.
+      - name: Free the test ports
+        if: steps.pause.outputs.paused != 'true' && always() && needs.route.outputs.test_ports != ''
+        env:
+          TEST_PORTS: ${{ needs.route.outputs.test_ports }}
+        run: |
+          for port in $TEST_PORTS; do
+            pids=$(lsof -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
+            if [ -n "$pids" ]; then
+              echo "port $port: stopping $(echo $pids | wc -w) leftover process(es)"
+              kill $pids 2>/dev/null || true
+              sleep 2
+              kill -9 $pids 2>/dev/null || true
+            else
+              echo "port $port: free"
+            fi
+          done
 
       - name: Show the Stop check's decisions
         if: steps.pause.outputs.paused != 'true' && (always() && steps.prep.outcome == 'success')
@@ -334,9 +367,13 @@ jobs:
       - name: Check the phase artifacts
         if: steps.pause.outputs.paused != 'true'
         id: verify
+        # #29: its own limit (limits.checkMinutes), so a slow check fails this step with a reason
+        # and "Advance the story" still runs, instead of the whole job being cancelled.
+        timeout-minutes: ${{ fromJSON(needs.route.outputs.check_minutes || '20') }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          FACTORY_CLAUDE_MINUTES: ${{ needs.route.outputs.claude_minutes }}
           SLICE: ${{ steps.prep.outputs.slice }}
           ALLOW_WORKFLOWS: ${{ steps.prep.outputs.allow_workflows == 'true' && '1' || '' }}
         run: node "$FACTORY_DIR/scripts/phase.mjs" verify "$ISSUE" "$PHASE" "$ATTEMPT"
@@ -388,6 +425,7 @@ jobs:
           DEFAULT_MODEL: ${{ steps.prep.outputs.default_model }}
           FACTORY_MODEL: ${{ needs.route.outputs.model }}
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          FACTORY_CHECK_MINUTES: ${{ needs.route.outputs.check_minutes }}
           # S-55: turns and tokens for the story's log comment.
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: node "$FACTORY_DIR/scripts/phase.mjs" advance "$ISSUE" "$PHASE" "$ATTEMPT"
