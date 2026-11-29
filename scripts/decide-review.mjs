@@ -34,4 +34,4 @@ export function decideReview({ reviewMd, priorBlocking = 0 }) {
 
 /** The notes Implement gets when Review sends the story back. */
 export const backNotes = (problems) =>
-  `Review found blocking problems. Fix exactly these, add a step commit for each fix, and update implementation.md:\n${problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}`;
+  `Review found blocking problems. Fix exactly these, add a step commit for each fix, and update implementation.md. The slice's other steps are done: don't redo them, run its checkpoint once, then push and stop:\n${problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}`;

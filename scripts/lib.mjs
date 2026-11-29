@@ -225,6 +225,26 @@ export function fallbackModel({ outcome = "", model = "", defaultModel = "" } = 
   return defaultModel;
 }
 
+// ---- #29: say which time limit a run hit ----
+
+/**
+ * The first error line for a Claude step that didn't succeed. `startedAt` and `now` are epoch
+ * seconds; a run that used (nearly) all of `limitMinutes` hit the limit rather than failing.
+ */
+export function claudeOutcomeError({ outcome = "", startedAt = 0, now = Date.now() / 1000, limitMinutes = 0 } = {}) {
+  if (!outcome || outcome === "success") return "";
+  if (limitMinutes && startedAt && now - startedAt >= limitMinutes * 60 - 60) {
+    return `the Claude step hit its ${limitMinutes}-minute limit before it finished (raise \`limits.claudeMinutes\` in factory.config.json if this keeps happening)`;
+  }
+  return `the Claude step ended with "${outcome}"`;
+}
+
+/** The error when the artifact checks wrote no result: they hit their limit or were cancelled. */
+export const noCheckResultError = (checkMinutes) =>
+  checkMinutes
+    ? `the artifact checks didn't finish: they hit their ${checkMinutes}-minute limit or were cancelled (raise \`limits.checkMinutes\` in factory.config.json if this keeps happening)`
+    : "no check result";
+
 // ---- S-40: autopilot merges into a feature branch, never into main ----
 
 export const FEATURE_BRANCH = /^feature\/[a-z0-9][a-z0-9-]*$/;

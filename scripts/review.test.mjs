@@ -47,6 +47,7 @@ test("AC-4: clean goes ready; blocking goes back once; blocking again or serious
   assert.equal(back.action, "back");
   assert.equal(back.problems.length, 2); // the blocking finding and the unmet AC-1
   assert.match(backNotes(back.problems), /Fix exactly these[\s\S]*src\/lib\/tags\.ts:30[\s\S]*AC-1 unmet/);
+  assert.match(backNotes(back.problems), /don't redo them, run its checkpoint once/); // #29
   assert.equal(decideReview({ reviewMd: fx("blocking"), priorBlocking: 1 }).action, "blocked");
   assert.equal(decideReview({ reviewMd: fx("serious") }).action, "blocked");
 });

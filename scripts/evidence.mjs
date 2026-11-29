@@ -30,7 +30,7 @@ export function scopedChangedFiles({ phase, n, base, git }) {
  * `install` runs `npm ci` first (verify does; the hook doesn't, the agent already installed).
  * `structureMd` is the story's structure.md, for the slice's checkpoint command.
  */
-export function sliceEvidence({ n, dir, slice, progress, structureMd, git, run, install = false, hasLockfile = false }) {
+export function sliceEvidence({ n, dir, slice, progress, structureMd, git, run, install = false, hasLockfile = false, checkpointOverride = "" }) {
   const k = Number(slice);
   if (!progress || !k || progress.current !== k || !progress.start) {
     return {
@@ -54,10 +54,11 @@ export function sliceEvidence({ n, dir, slice, progress, structureMd, git, run, 
   const checks = [];
   if (install && hasLockfile) checks.push(run("npm ci", "npm ci"));
   if (checks.every((c) => c.ok)) {
-    const command = checkpointCommand(structureMd || "", k);
+    // #29: the Stop hook may run a lighter checkpoint (config `stopCheckpoint`); the check after Claude never does.
+    const command = checkpointOverride || checkpointCommand(structureMd || "", k);
     checks.push(
       command
-        ? run(`checkpoint \`${command}\``, command)
+        ? run(checkpointOverride ? `stop checkpoint \`${command}\`` : `checkpoint \`${command}\``, command)
         : { name: "checkpoint", ok: false, output: `structure.md has no checkpoint command for slice ${k}` },
     );
     if (k === progress.slices) checks.push(run("full gate", fullGate(loadConfig())));
