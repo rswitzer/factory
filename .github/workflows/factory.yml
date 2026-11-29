@@ -328,13 +328,14 @@ jobs:
         env:
           TEST_PORTS: ${{ needs.route.outputs.test_ports }}
         run: |
-          for port in $TEST_PORTS; do
-            pids=$(lsof -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
-            if [ -n "$pids" ]; then
-              echo "port $port: stopping $(echo $pids | wc -w) leftover process(es)"
-              kill $pids 2>/dev/null || true
+          read -ra ports <<<"$TEST_PORTS"
+          for port in "${ports[@]}"; do
+            mapfile -t pids < <(lsof -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
+            if [ "${#pids[@]}" -gt 0 ]; then
+              echo "port $port: stopping ${#pids[@]} leftover process(es)"
+              kill "${pids[@]}" 2>/dev/null || true
               sleep 2
-              kill -9 $pids 2>/dev/null || true
+              kill -9 "${pids[@]}" 2>/dev/null || true
             else
               echo "port $port: free"
             fi
