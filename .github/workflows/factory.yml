@@ -286,12 +286,14 @@ jobs:
           allowed_bots: "github-actions[bot],${{ inputs.bot_login }}"
           prompt: ${{ steps.prep.outputs.prompt }}
           # The phase's model and effort come from scripts/models.json (S-41).
+          # S-75: the story's images, saved by prepare, are opened from outside the checkout.
           claude_args: >-
             --max-turns 80
             --settings ${{ steps.hooks.outputs.path }}
             --model ${{ steps.prep.outputs.model }}
             ${{ steps.prep.outputs.effort != '' && format('--effort {0}', steps.prep.outputs.effort) || '' }}
             --allowedTools "${{ steps.prep.outputs.allowed_tools }}"
+            ${{ steps.prep.outputs.images_dir != '' && format('--add-dir {0}', steps.prep.outputs.images_dir) || '' }}
         env:
           # Research must not read the story, so it gets no gh token.
           GH_TOKEN: ${{ env.PHASE != 'research' && steps.agent-token.outputs.token || '' }}
