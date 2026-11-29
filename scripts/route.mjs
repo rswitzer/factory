@@ -3,7 +3,7 @@
 // Outputs: issue, phase, attempt, notes, slice (issue is empty when there is nothing to do).
 import { readFileSync } from "node:fs";
 import { isPaused } from "./is-paused.mjs";
-import { lintStory } from "./lint-story.mjs";
+import { lintStoryAI } from "./lint-story.mjs";
 import { laneFor, pickNext } from "./next-story.mjs";
 import { finishLog } from "./log-comment.mjs";
 import {
@@ -63,8 +63,8 @@ function hasRevisionFile(n) {
 }
 
 const lintCache = new Map();
-/** The linter's problems for an issue from the event payload (S-45). Cached per run. */
-function lintProblems(issue) {
+/** The linter's result for an issue from the event payload (S-45; the AI judge is #25): { problems, error }. Cached per run. */
+async function lintResult(issue) {
   if (!lintCache.has(issue.number)) {
     const exists = (n) => {
       try {
@@ -74,7 +74,7 @@ function lintProblems(issue) {
         return false;
       }
     };
-    lintCache.set(issue.number, lintStory({ body: issue.body || "", autopilot: labelNames(issue).includes("autopilot"), issueExists: exists }));
+    lintCache.set(issue.number, await lintStoryAI({ body: issue.body || "", autopilot: labelNames(issue).includes("autopilot"), issueExists: exists }));
   }
   return lintCache.get(issue.number);
 }
@@ -132,6 +132,9 @@ if (isOwnEvent(name, event)) {
 }
 ensureLabels();
 
+// `ready` runs the story linter first (S-45): a deterministic pass, then a model judges each [auto] criterion (#25).
+const lint = name === "issues" && event.label?.name === "ready" ? await lintResult(event.issue) : null;
+
 if (name === "workflow_dispatch") {
   const i = event.inputs || {};
   if (i.issue && i.phase === "merge" && !isAutopilot(getIssue(Number(i.issue)))) emit({}, `#${i.issue} is not on autopilot; not merging`);
@@ -157,10 +160,24 @@ if (name === "workflow_dispatch") {
   } else {
     pick(`label "autopilot" added to #${n}`);
   }
-} else if (name === "issues" && event.label?.name === "ready" && lintProblems(event.issue).length) {
+} else if (lint?.error) {
+  // #25: the model gave no valid answer after the retry. That is the linter's failure, not the story's:
+  // park the story as blocked with the reason, and don't send it back as needs-clarification.
+  const n = event.issue.number;
+  editLabels(n, { add: ["blocked"], remove: ["ready"] });
+  comment(n, [
+    "**Action needed:** the story linter couldn't judge this story, so the factory didn't start it.",
+    "",
+    `Failure reason: ${lint.error}`,
+    ...(lint.problems.length ? ["", "Problems found by the fixed rules:", ...lint.problems.map((p) => `- ${p}`)] : []),
+    "",
+    "Nothing is wrong with the story that the linter could see. Remove `blocked` and add `ready` to try again.",
+  ].join("\n"));
+  emit({}, `#${n} blocked: the lint model failed (${lint.error})`);
+} else if (lint?.problems.length) {
   // S-45: a story the factory can't prove goes back before it starts.
   const n = event.issue.number;
-  const problems = lintProblems(event.issue);
+  const problems = lint.problems;
   editLabels(n, { add: ["needs-clarification"], remove: ["ready"] });
   comment(n, [
     "**The story linter sent this back** before the factory started it:",

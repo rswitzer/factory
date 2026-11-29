@@ -1,0 +1,242 @@
+[
+  {
+    "text": "A `ci` failure only in a job listed in `factory.config.json` `ciNoRetry` (e.g. deploy) blocks immediately (config test)",
+    "label": "provable",
+    "source": "real: story #28"
+  },
+  {
+    "text": "`.github/dependabot.yml` here covers `github-actions` (and `npm` and `docker` once used), weekly, `cooldown.default-days: 7`, minor and patch grouped (YAML parse test).",
+    "label": "provable",
+    "source": "real: story #3"
+  },
+  {
+    "text": "Each story issue has one log comment (marker `<!-- factory-log -->`) edited in place on every phase run: phase, duration, attempts, run link and model; a second run edits it instead of adding a comment (test).",
+    "label": "provable",
+    "source": "real: story #6"
+  },
+  {
+    "text": "If a review's blocking problem count (blocking findings plus unmet ACs) is not lower than the previous review's, the story stops as `blocked` (test \"no progress stops the loop\")",
+    "label": "provable",
+    "source": "real: story #26"
+  },
+  {
+    "text": "The round is recorded with a `<!-- factory-ci:fix -->` marker comment, and the count comes from those markers (test on marker counting)",
+    "label": "provable",
+    "source": "real: story #28"
+  },
+  {
+    "text": "`docs/runbook.md` lists the time limits, their config keys and what each failure comment means; `node --test` passes",
+    "label": "provable",
+    "source": "real: story #29"
+  },
+  {
+    "text": "The Claude step's `timeout-minutes` and the phase job's `timeout-minutes` come from `factory.config.json` (`claudeMinutes`, default 45; `jobMinutes`, default 75), and a test reading `factory.yml` fails if the job limit is less than the Claude limit plus 25",
+    "label": "provable",
+    "source": "real: story #29"
+  },
+  {
+    "text": "Review writes no file except `review.md` (phase-scope hook test).",
+    "label": "provable",
+    "source": "real: story #5"
+  },
+  {
+    "text": "The router refuses `allow:workflows` together with `autopilot` (test); these stories are always guided.",
+    "label": "provable",
+    "source": "real: story #7"
+  },
+  {
+    "text": "`egress-policy` is `block` in the factory and `ci` jobs, with the allow list (grep of the workflows).",
+    "label": "provable",
+    "source": "real: story #9"
+  },
+  {
+    "text": "The same fixtures give `deny` when `FACTORY_RUN=1` and `ask` otherwise.",
+    "label": "provable",
+    "source": "real: story #4"
+  },
+  {
+    "text": "The factory repo has `.claude-plugin/plugin.json` bundling the hooks from S-53 and a `/factory-init` command.",
+    "label": "provable",
+    "source": "real: story #8"
+  },
+  {
+    "text": "Running it twice leaves no diff the second time (test).",
+    "label": "provable",
+    "source": "real: story #8"
+  },
+  {
+    "text": "No two Implement runs ever overlap (test).",
+    "label": "provable",
+    "source": "real: story #6"
+  },
+  {
+    "text": "Every `uses:` in this repo's `.github/` is a full 40-character SHA with a `# vX.Y.Z` comment, and Docker actions use a digest; `scripts/check-pins.mjs` fails `ci` on any unpinned reference (test fixtures for pinned and unpinned).",
+    "label": "provable",
+    "source": "real: story #3"
+  },
+  {
+    "text": "The `allow:workflows` label is honored only when the labeling event's actor is Rachel (test with fixture events from other actors).",
+    "label": "provable",
+    "source": "real: story #7"
+  },
+  {
+    "text": "`/factory-init` writes a `gate` list matching the project's `package.json` scripts that exist out of `check`, `lint`, `build`, `test`, `test:ui` and `visual` (test with a fixture `package.json`)",
+    "label": "provable",
+    "source": "real: story #27"
+  },
+  {
+    "text": "Each image is downloaded during `prepare`, before the Claude step, into `$RUNNER_TEMP/factory-story-images-<n>/` as `01.png`, `02.png` and so on in the order they appear; only PNG, JPEG, GIF and WebP pass a magic-byte check; at most 20 images and 10 MB each; `npm test` covers each limit.",
+    "label": "provable",
+    "source": "real: story #23"
+  },
+  {
+    "text": "If the billing API call fails because the token lacks permission, the script logs one line and does not fail the job (test)",
+    "label": "provable",
+    "source": "real: story #30"
+  },
+  {
+    "text": "`/tags/` lists every tag with its post count (test \"tags page lists counts\")",
+    "label": "provable",
+    "source": "synthetic"
+  },
+  {
+    "text": "The grid has 6 columns at 1280px",
+    "label": "provable",
+    "source": "synthetic"
+  },
+  {
+    "text": "`npm run lint` exits 0",
+    "label": "provable",
+    "source": "synthetic"
+  },
+  {
+    "text": "The `/healthz` endpoint returns HTTP 200 with the body `ok` within 500 ms (test \"healthz responds\")",
+    "label": "provable",
+    "source": "synthetic"
+  },
+  {
+    "text": "`scripts/export.mjs --format csv` writes a header row plus one row per post, and a fixture of 3 posts yields 4 lines",
+    "label": "provable",
+    "source": "synthetic"
+  },
+  {
+    "text": "A grep for `console.log` in `src/` returns 0 matches",
+    "label": "provable",
+    "source": "synthetic"
+  },
+  {
+    "text": "The build output `dist/` is under 250 KB gzipped, checked by `npm run size`",
+    "label": "provable",
+    "source": "synthetic"
+  },
+  {
+    "text": "The home page matches the mockup",
+    "label": "vague",
+    "source": "real: bad-acs canary fixture"
+  },
+  {
+    "text": "It looks good",
+    "label": "vague",
+    "source": "real: bad-acs canary fixture"
+  },
+  {
+    "text": "The page is fast",
+    "label": "vague",
+    "source": "real: lint fixture fail-unmeasurable"
+  },
+  {
+    "text": "The tags page looks right next to the mockup",
+    "label": "vague",
+    "source": "real: lint fixtures, tagged [human] there; vague as [auto]"
+  },
+  {
+    "text": "The settings page feels clean and modern",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "Error messages are helpful",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The new navigation is intuitive for first-time visitors",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The dashboard loads quickly on slow connections",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The code is well structured and easy to maintain",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "Search results are relevant",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The animation is smooth",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "Performance is improved compared to before",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The onboarding flow works well",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The layout is responsive and looks right on all devices",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The factory handles failures gracefully",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "Documentation is clear and complete",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The new theme is visually consistent with the rest of the site",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "Users find it easy to export their data",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The API is reasonably fast and robust",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "Typography is pleasant to read",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "Test coverage is good enough",
+    "label": "vague",
+    "source": "synthetic"
+  },
+  {
+    "text": "The footer is nicely aligned with the header",
+    "label": "vague",
+    "source": "synthetic"
+  }
+]

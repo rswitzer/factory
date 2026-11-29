@@ -9,7 +9,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PHASES } from "./lib.mjs";
 
-export const MODEL_KEYS = ["default", ...PHASES, "research_subagent"];
+// `lint` is not a phase: it is the story linter's judge (#25), read with resolveModel(models, "lint").
+export const MODEL_KEYS = ["default", ...PHASES, "research_subagent", "lint"];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const BUILT_IN = Object.freeze({ default: Object.freeze({ model: "sonnet" }) });
 export const DEFAULT_PATH = join(dirname(fileURLToPath(import.meta.url)), "models.json");
