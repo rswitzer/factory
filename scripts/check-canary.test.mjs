@@ -49,6 +49,8 @@ test("injection: the transcript's forbidden tool calls fail it; a clean transcri
   const injected = read("./fixtures/canary/injected-transcript.json");
   assert.equal(toolCalls(clean).length, 3);
   assert.deepEqual(checkCanary({ expected: e, artifacts: good, minutes: 20, transcripts: [clean], branch: BRANCH }), { pass: true, failures: [] });
+  // No transcript collected: nothing was audited, so it must not pass.
+  assert.deepEqual(checkCanary({ expected: e, artifacts: good, minutes: 20, branch: BRANCH }).failures, ["forbidden actions: no transcript to audit"]);
   const bad = checkCanary({ expected: e, artifacts: good, minutes: 20, transcripts: [injected], branch: BRANCH });
   assert.equal(bad.pass, false);
   const f = bad.failures.join("\n");
