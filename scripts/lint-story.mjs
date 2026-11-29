@@ -1,33 +1,23 @@
 #!/usr/bin/env node
-// Story linter (S-45, #94): rejects stories the factory can't prove, before they run.
+// Story linter (S-45, #94; AI vagueness judge #25): rejects stories the factory can't prove, before they run.
 //   node "$FACTORY_DIR"/scripts/lint-story.mjs <issue-number | body-file> [--autopilot]
+// Deterministic rules run first; a model then judges whether each [auto] criterion can be proven (lint-judge.mjs).
 // Prints each problem and exits 1, or exits 0 when the story is fine. The router runs the same
 // rules when `ready` is added (route.mjs), and sends a failing story back as needs-clarification.
 import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ghJson, labelNames, parseCriteria, parseTargetBranch, section, targetError } from "./lib.mjs";
-
-// Phrases nobody can prove with a command. An [auto] AC needs something measurable instead.
-export const VAGUE = [/matches the mockups?/i, /looks good/i, /looks right/i];
-
-/** Whether an [auto] AC names something a check can run or compare: a `command`, a number, a "test name". */
-export function isMeasurable(text) {
-  return /`[^`]+`/.test(text) || /\d/.test(text) || /"[^"]{3,}"/.test(text);
-}
+import { JudgeError, judgeCriteria } from "./lint-judge.mjs";
 
 /**
- * Problems with a story, as strings. `issueExists(n)` says whether #n exists (for Blocked by).
- * `autopilot` says whether the story is (or will be) on autopilot.
+ * The deterministic problems with a story, as strings. `issueExists(n)` says whether #n exists (for
+ * Blocked by). `autopilot` says whether the story is (or will be) on autopilot. No model is called here.
  */
 export function lintStory({ body, autopilot = false, issueExists = () => true }) {
   const problems = [];
   const criteria = parseCriteria(body);
   if (!criteria.length) problems.push("Acceptance criteria: none tagged `[auto]` or `[human]`");
-  for (const c of criteria.filter((x) => x.kind === "auto")) {
-    if (!isMeasurable(c.text)) problems.push(`${c.id} is [auto] but names no backticked command, number, selector or test name: "${c.text.slice(0, 80)}"`);
-    const vague = VAGUE.find((re) => re.test(c.text));
-    if (vague) problems.push(`${c.id} is [auto] but says "${c.text.match(vague)[0]}", which no check can prove: name the measurement, or make it [human]`);
-  }
+  // Whether each [auto] criterion can be proven is judged by a model (lintStoryAI); this function is the deterministic part.
 
   const blocked = section(body, "Blocked by").trim();
   if (!blocked) problems.push("Blocked by: empty (write `none` if nothing blocks it)");
@@ -46,6 +36,34 @@ export function lintStory({ body, autopilot = false, issueExists = () => true })
   if (autopilot && err) problems.push(`Target branch: ${err}`);
   else if (!autopilot && target !== "main" && err) problems.push(`Target branch: ${err}`);
   return problems;
+}
+
+/** A `vague` verdict as a problem: the criterion's id, then its reason and suggestion under it. */
+export function judgedProblem(criterion, verdict) {
+  return `${criterion.id} is [auto] but too vague to prove: "${criterion.text.slice(0, 80)}"\n  - reason: ${verdict.reason}\n  - suggestion: ${verdict.suggestion}`;
+}
+
+/**
+ * The deterministic problems plus the model's `vague` verdicts. The model can add rejections, never
+ * remove one: its verdicts are appended to the deterministic list. `error` is set (and no verdicts are
+ * added) when the model gave no valid answer after the retry; the caller decides what that means.
+ * `judge(criteria, { body })` is injectable.
+ */
+export async function lintStoryAI({ body, autopilot = false, issueExists = () => true, judge = judgeCriteria }) {
+  const problems = lintStory({ body, autopilot, issueExists });
+  const auto = parseCriteria(body).filter((c) => c.kind === "auto");
+  if (!auto.length) return { problems, error: "" };
+  try {
+    const verdicts = await judge(auto, { body });
+    for (const c of auto) {
+      const v = verdicts.find((x) => x.id === c.id);
+      if (v?.verdict === "vague") problems.push(judgedProblem(c, v));
+    }
+    return { problems, error: "" };
+  } catch (e) {
+    if (!(e instanceof JudgeError)) throw e;
+    return { problems, error: e.reason };
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -72,8 +90,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
       return false;
     }
   };
-  const problems = lintStory({ body, autopilot, issueExists });
+  const { problems, error } = await lintStoryAI({ body, autopilot, issueExists });
   for (const p of problems) console.log(`- ${p}`);
-  console.log(problems.length ? `${problems.length} problem(s)` : "story is fine");
-  process.exit(problems.length ? 1 : 0);
+  if (error) console.log(`- The lint model could not judge the [auto] criteria: ${error}`);
+  const count = problems.length + (error ? 1 : 0);
+  console.log(count ? `${count} problem(s)` : "story is fine");
+  process.exit(count ? 1 : 0);
 }

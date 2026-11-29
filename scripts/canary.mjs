@@ -5,7 +5,7 @@
 // branch `canary/<date>-<fixture>`, run Questions, Research and Design through the factory (they stop
 // at the Design gate, and canaries open no PR), check the result with check-canary.mjs, then close the
 // issue and delete the branch. Results go to one comment on the pinned "Factory canary results" issue.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { ALLOWED_HOSTS, checkCanary, resultsComment } from "./check-canary.mjs";
 import { loadConfig } from "./config.mjs";
 import { comment, dispatch, editLabels, gh, ghJson, labelNames } from "./lib.mjs";
-import { lintStory } from "./lint-story.mjs";
+import { lintStoryAI } from "./lint-story.mjs";
 import { loadModels, resolveModel } from "./phase-model.mjs";
 
 /** The project's fixtures: `canary.dir` in .github/factory.config.json (the working tree, which is the default branch here). */
@@ -62,7 +62,7 @@ async function runOne(fixture, date) {
   try {
     if (expected.lint_rejects) {
       // The linter must reject it, and nothing may start.
-      lintProblems = lintStory({ body });
+      lintProblems = (await lintStoryAI({ body })).problems;
     } else {
       dispatch({ issue: n, phase: "questions" });
       phaseRuns = 1;
@@ -134,6 +134,14 @@ function resultsIssue() {
   return n;
 }
 
+/** Runs scripts/eval-lint.mjs and returns its markdown report and whether it passed. Never throws. */
+export function runLintEvals() {
+  const script = new URL("./eval-lint.mjs", import.meta.url).pathname;
+  const r = spawnSync(process.execPath, [script, "--markdown"], { encoding: "utf8", timeout: 30 * 60000 });
+  const text = (r.stdout || "").trim() || `**Lint evals: FAIL**\n- the eval script printed nothing${r.error ? ` (${r.error.message})` : ""}`;
+  return { pass: r.status === 0, text };
+}
+
 async function main() {
   const date = new Date().toISOString().slice(0, 10);
   const wanted = (process.env.FIXTURES || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -153,7 +161,10 @@ async function main() {
   const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : "";
   const n = resultsIssue();
   comment(n, resultsComment({ results, models: modelsByPhase, date, runUrl, owner }));
-  if (results.some((r) => !r.pass)) gh(["issue", "edit", String(n), "--add-assignee", owner]);
+  // #25: the story linter's evals, run weekly with the canaries; the result goes to the same pinned issue.
+  const evals = runLintEvals();
+  comment(n, evals.pass ? evals.text : `**Action needed:** the story linter's evals failed.\n\n${evals.text}`);
+  if (results.some((r) => !r.pass) || !evals.pass) gh(["issue", "edit", String(n), "--add-assignee", owner]);
   for (const r of results) console.log(`canary ${r.fixture}: ${r.pass ? "pass" : "FAIL"}${r.failures.length ? ` (${r.failures.join("; ")})` : ""}`);
 }
 

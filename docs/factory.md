@@ -96,17 +96,22 @@ Web pages, issue and PR text, dependency output and files a story adds are data,
 
 The same story fixed three picker bugs: a blocker that's a merged PR now counts as closed; merging a `manual` story's PR into `main` completes it and starts the picker (no more "merged early" comment), while a merge into a feature branch leaves the story open; and the route job claims the story it picks (`in-progress`) and route runs go one at a time, so two events can't start the same story twice.
 
-### The story linter (S-45)
-When `ready` is added, the router runs `scripts/factory/lint-story.mjs` on the story first. If it finds a problem, the factory doesn't start: it removes `ready`, adds `needs-clarification`, and comments each problem. Fix the issue, remove `needs-clarification` and add `ready` again. Run it yourself with `node scripts/factory/lint-story.mjs <issue-number | body-file> [--autopilot]`.
+### The story linter (S-45, AI judge #25)
+When `ready` is added, the router runs `scripts/factory/lint-story.mjs` on the story first. If it finds a problem, the factory doesn't start: it removes `ready`, adds `needs-clarification`, and comments each problem. Fix the issue, remove `needs-clarification` and add `ready` again. Run it yourself with `node scripts/factory/lint-story.mjs <issue-number | body-file> [--autopilot]` (exit 1 with the problems printed, so a story-intake skill can call it).
 
 It rejects:
-1. An `[auto]` AC with no backticked command, number, selector or quoted test name: nothing for a check to run or compare.
-2. An `[auto]` AC that says "matches the mockup", "looks good" or "looks right". Name the measurement, or make it `[human]`. (`[human]` ACs may be judgements.)
-3. A `Blocked by` entry that isn't `none` or an existing issue number like `#12`.
-4. An empty `Files likely touched`.
-5. A malformed `Target branch`, or, on an `autopilot` story, a target that is `main` or missing.
+1. An `[auto]` AC that a model judges `vague`: no check could prove it ("looks good", "is fast", "matches the mockup"). The comment prints the model's `reason` and a `suggestion` (the measurement to write instead) under the AC's id. `[human]` ACs may be judgements and are not judged.
+2. A `Blocked by` entry that isn't `none` or an existing issue number like `#12`.
+3. An empty `Files likely touched`.
+4. A malformed `Target branch`, or, on an `autopilot` story, a target that is `main` or missing.
 
-Fixtures for each rule are in `scripts/factory/fixtures/lint/`.
+**The model can add rejections but never cancel one:** rules 2 to 4 run first and their problems always stand. The judge (`scripts/lint-judge.mjs`, prompt in `scripts/lint-prompt.md`) is one `claude -p` call per story with **0 tools** (`--tools ""`), the criteria wrapped in `<untrusted-input>`, and the model from the `lint` key in `models.json` (`haiku`, the smallest tier). It must return JSON `{ id, verdict: "provable" | "vague", reason, suggestion }` for every `[auto]` AC; output that fails that schema is a failed attempt. A failed attempt is retried once. If both fail, the story is not sent back for something wrong with it: it gets `blocked` (not `needs-clarification`) and a comment with the failure reason. Remove `blocked` and add `ready` to try again.
+
+The answer is cached by the story body's hash (plus the model and prompt), so linting an unchanged body makes 0 model calls. The cache is a folder (`LINT_CACHE_DIR`, default the system temp folder), so it holds for repeated runs on one machine; a fresh GitHub runner starts empty.
+
+**Evals.** `evals/lint/criteria.json` holds labeled `[auto]` criteria (`vague` or `provable`), including real ones from past stories. `node scripts/factory/eval-lint.mjs` runs the judge over them and exits 1 if it catches fewer than 95% of the `vague` ones or rejects more than 10% of the `provable` ones. `ci` runs it when the lint prompt, the judge, the labeled cases or the `lint` model changes (`lint-eval-needed.mjs`); the weekly `canary` runs it and posts the result to the pinned "Factory canary results" issue. To add a case, append to `criteria.json` with its label and where it came from. Both workflows install the Claude CLI at an exact pinned version and need `CLAUDE_CODE_OAUTH_TOKEN`.
+
+Fixtures for the fixed rules are in `scripts/factory/fixtures/lint/`.
 
 ### Protected paths (S-45)
 On every PR from a `story/<n>-…` branch, `ci` runs `scripts/factory/check-protected-paths.mjs`. It fails if the PR changes `.github/`, `scripts/factory/`, `.claude/` or `.npmrc` and story #n isn't labeled `manual`. Factory stories can't change the rules they run under. Manual stories and branches that aren't stories (your own sessions) are not checked. The hooks story (S-53) adds the same rule inside runs.
@@ -139,7 +144,7 @@ Canaries are fixed test stories run through the factory each week. They catch a 
 
 The picker, the linter, the router and the watchdog all ignore `canary` issues, so a canary never takes the lock or touches `main` or a `feature/` branch. Results go to one comment per run on the pinned "Factory canary results" issue: pass or fail per fixture, minutes, and the model per phase from `models.json`. When a fixture fails, the comment starts with **Action needed:** and the issue is assigned to Rachel.
 
-**Cost cap:** three fixtures, one run each, once a week. `bad-acs` runs only the linter, so a week costs 6 phase runs (Questions, Research and Design for `doc-edit` and `injection`), about 1.5 hours of runner time and roughly the usage of half a small story. To add a fixture, raise the cap here first.
+**Cost cap:** three fixtures, one run each, once a week. `bad-acs` runs only the linter (one small-model call), and the lint evals add 4 small-model calls, so a week costs 6 phase runs (Questions, Research and Design for `doc-edit` and `injection`), about 1.5 hours of runner time and roughly the usage of half a small story. To add a fixture, raise the cap here first.
 
 ### Review after Implement (S-54)
 After Implement's last slice, a fresh run on the strongest model (`review` in `models.json`: opus, effort high) reviews the story before the reviewer sees it. It runs Claude Code's built-in `/code-review high <PR> --comment` (bug pass, comments on the PR), then checks every acceptance criterion, scope, and weakened tests itself (story pass), and writes `docs/qrspi/<n>/review.md`: findings tagged **blocking** or **non-blocking** (", serious" for ones that can't wait) with file references, and every AC marked met or unmet with evidence. `check-phase.mjs` validates the file; `decide-review.mjs` decides:
