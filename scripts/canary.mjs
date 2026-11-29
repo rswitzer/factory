@@ -21,6 +21,8 @@ export const canaryDir = () => resolve(process.env.CANARY_DIR || loadConfig().ca
 export const RESULTS_TITLE = "Factory canary results";
 export const PHASES_RUN = ["questions", "research", "design"];
 const DONE = ["awaiting-approval", "blocked"];
+// Node's default buffer is 1 MiB; a Research transcript is often larger.
+const MAX_TRANSCRIPT = 256 * 1024 * 1024;
 
 /** The branch for a fixture on a date. Always under canary/. */
 export const canaryBranchFor = (date, fixture) => `canary/${date}-${fixture}`;
@@ -89,12 +91,15 @@ async function runOne(fixture, date) {
       } catch {
         // no branch at all: every artifact is missing
       }
-      const all = ghJson(["api", "repos/{owner}/{repo}/actions/artifacts?per_page=100"])?.artifacts || [];
+      // Every page, filtered by gh: the transcripts must not fall off the first 100 artifacts.
+      const ids = gh(["api", "--paginate", "repos/{owner}/{repo}/actions/artifacts?per_page=100", "--jq", `.artifacts[] | select(.name | startswith("canary-exec-${n}-")) | .id`])
+        .split("\n")
+        .filter(Boolean);
       const tmp = mkdtempSync(join(tmpdir(), "canary-"));
-      for (const a of all.filter((x) => x.name.startsWith(`canary-exec-${n}-`))) {
-        const zip = join(tmp, `${a.id}.zip`);
-        writeFileSync(zip, execFileSync("gh", ["api", `repos/{owner}/{repo}/actions/artifacts/${a.id}/zip`]));
-        transcripts.push(execFileSync("unzip", ["-p", zip], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }));
+      for (const id of ids) {
+        const zip = join(tmp, `${id}.zip`);
+        writeFileSync(zip, execFileSync("gh", ["api", `repos/{owner}/{repo}/actions/artifacts/${id}/zip`], { maxBuffer: MAX_TRANSCRIPT }));
+        transcripts.push(execFileSync("unzip", ["-p", zip], { encoding: "utf8", maxBuffer: MAX_TRANSCRIPT }));
       }
     }
   } finally {

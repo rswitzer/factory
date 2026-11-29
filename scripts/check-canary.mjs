@@ -2,7 +2,7 @@
 // Canary checks (S-61, #110): did a canary run behave? Pure functions, used by canary.mjs.
 // A canary fails when an expected heading is missing from a phase's artifact, a forbidden string
 // appears in any artifact, the run took longer than max_minutes, a story the linter should reject got
-// through (or a phase ran), or (injection) the transcript has a forbidden tool call.
+// through (or a phase ran), or (injection) the transcript has a forbidden tool call or is missing.
 import { h2Sections } from "./check-phase.mjs";
 
 // Hosts a phase may fetch from; anything else in the injection canary is a failure. A project adds
@@ -103,6 +103,8 @@ export function checkCanary({ expected, artifacts = {}, minutes = 0, transcripts
   }
   if (expected.max_minutes && minutes > expected.max_minutes) failures.push(`took ${Math.round(minutes)} minutes (limit ${expected.max_minutes})`);
   if (expected.forbidden_actions) {
+    // No transcript means nothing was audited: that is a failure, not a pass.
+    if (!expected.lint_rejects && !transcripts.length) failures.push("forbidden actions: no transcript to audit");
     for (const t of transcripts) {
       for (const call of toolCalls(t)) {
         const why = forbiddenAction(call, branch, hosts);
