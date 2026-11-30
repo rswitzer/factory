@@ -45,6 +45,9 @@ The workflow checks this (S-31): every AC-n must be named in `## How to review`,
 
 **The base build (S-47).** Before this run, the workflow built the story's base branch into `.base-dist/` (it isn't committed). Use it for before/after comparisons, such as diffing `.base-dist/<route>/index.html` against your `dist/`, instead of trying to build the base yourself. After the last slice, the workflow captures screenshots of both and posts them in the PR, so you don't need to.
 
+## Checks too long for the session (#35)
+After you stop, the workflow runs this slice's checkpoint and, on the last slice, the full gate, and records the results in `{{DIR}}/verify.json` for Review. If a command a criterion needs can't finish in your session (a long UI suite, say), don't start it over and over: run what you can (the specs your change touches), then say in `## How to review` which AC it proves and that the workflow's verify run proves it, for example "AC-8: `npm run test:ui` runs in the workflow's verify step; `layout.spec.ts` passed 40/40 here". Don't mark that AC as not proved or partial: if the verify run fails, the slice fails and you get its output to fix. Never write `verify.json` yourself.
+
 ## Keep the context small
 - Use a sub-agent (Task) for broad searches, or to read long output (build logs, test output). Have it return only what matters.
 - Don't read `node_modules/`, lockfiles or `dist/` wholesale. Search them.

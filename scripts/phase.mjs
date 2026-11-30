@@ -13,6 +13,7 @@ import { backNotes, decideReview, REVIEW_MARKER } from "./decide-review.mjs";
 import { LABEL, labelGrantedByOwner } from "./allow-workflows.mjs";
 import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mjs";
 import { runCheck, scopedChangedFiles, sliceEvidence } from "./evidence.mjs";
+import { VERIFY_FILE, buildRecord, recordStatus, verifyBlock } from "./verify-record.mjs";
 import { loadModels, resolveModel } from "./phase-model.mjs";
 import { RESET_SUBJECT, redesignReset } from "./scope.mjs";
 import { downloadStoryImages, imagesNote } from "./story-images.mjs";
@@ -62,6 +63,7 @@ const base = storyBase(issue);
 const branch = storyBranch(issue);
 const dir = `docs/qrspi/${n}`;
 const PROGRESS = `${dir}/progress.json`;
+const VERIFY = VERIFY_FILE(dir);
 const readText = (p) => (existsSync(p) ? readFileSync(p, "utf8") : null);
 const readProgress = () => {
   const t = readText(PROGRESS);
@@ -197,7 +199,8 @@ function prepare() {
     .replaceAll("{{DIR}}", dir)
     .replaceAll("{{BRANCH}}", branch)
     .replaceAll("{{BASE}}", base)
-    .replaceAll("{{PR}}", phase === "review" ? String(findPr()?.number ?? "the story's PR") : "{{PR}}");
+    .replaceAll("{{PR}}", phase === "review" ? String(findPr()?.number ?? "the story's PR") : "{{PR}}")
+    .replaceAll("{{VERIFY}}", phase === "review" ? reviewVerifyBlock() : "{{VERIFY}}");
 
   setOutput("branch", branch);
   setOutput("slice", sliceInfo ? sliceInfo.k : "");
@@ -303,6 +306,19 @@ function prepareSlice() {
   return { k, total: slices.length, brief };
 }
 
+/** #35: what the verify record on the branch proves for the code Review is about to read. */
+function reviewVerifyBlock() {
+  const changedSince = (commit) => {
+    try {
+      sh("git", ["merge-base", "--is-ancestor", commit, "HEAD"]);
+    } catch {
+      return null;
+    }
+    return sh("git", ["diff", "--name-only", commit, "HEAD"]).split("\n").filter(Boolean);
+  };
+  return verifyBlock(recordStatus({ text: readText(VERIFY), dir, changedSince }));
+}
+
 /** Commits, changed files and the deterministic checks for the slice in this run (evidence.mjs). */
 function currentSliceEvidence() {
   return sliceEvidence({
@@ -329,14 +345,26 @@ function verify() {
     sh("git", ["clean", "-fd", "-e", FACTORY_DIR]);
     // Only this phase's kind of commits count against its scope rule (see scope.mjs).
     const changedFiles = scopedChangedFiles({ phase, n, base: `origin/${base}`, git: (args) => sh("git", args) });
+    const slice = phase === "implement" ? currentSliceEvidence() : null;
     result = checkPhase({
       phase,
       issueNumber: n,
       criteria: parseCriteria(issue.body),
       read: readText,
       changedFiles,
-      slice: phase === "implement" ? currentSliceEvidence() : null,
+      slice,
     });
+    // #35: what this run proved, for Review. advance commits it when the slice passes.
+    if (slice?.k) {
+      result.verifyRecord = buildRecord({
+        issue: n,
+        slice: slice.k,
+        total: slice.total,
+        commit: sh("git", ["rev-parse", "HEAD"]),
+        runUrl: `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+        checks: slice.checks,
+      });
+    }
     const claudeError = claudeOutcomeError({
       outcome: process.env.CLAUDE_OUTCOME,
       startedAt: Number(process.env.FACTORY_CLAUDE_START) || 0,
@@ -508,6 +536,10 @@ function advance() {
       const progress = finishSlice(readProgress(), Number(process.env.SLICE));
       writeFileSync(PROGRESS, `${JSON.stringify(progress, null, 2)}\n`);
       sh("git", ["add", PROGRESS]);
+      if (result.verifyRecord) {
+        writeFileSync(VERIFY, `${JSON.stringify(result.verifyRecord, null, 2)}\n`); // #35
+        sh("git", ["add", VERIFY]);
+      }
       sh("git", ["commit", "-m", `qrspi(#${n}): slice ${process.env.SLICE} of ${progress.slices} done`]);
       sh("git", ["push", "origin", branch]);
       const left = progress.slices - progress.done.length;
@@ -530,7 +562,8 @@ function advance() {
         break;
       }
       if (verdict.action === "blocked") {
-        editLabels(n, { add: ["blocked"], remove: [`phase:${phase}`] });
+        // Keep phase:review: route only takes `/revise` on a story with a phase label, and this comment asks for one.
+        editLabels(n, { add: ["blocked"] });
         gh(["issue", "edit", String(n), "--add-assignee", process.env.GITHUB_REPOSITORY_OWNER || ""]);
         say(`${REVIEW_MARKER("blocking")}Action needed: @${process.env.GITHUB_REPOSITORY_OWNER}, **Review stopped this story** (${link})${verdict.serious?.length ? " with a serious finding" : prior ? ", blocking again after one fix" : ""}:\n${verdict.problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}\n\nFix it on the branch and comment \`/revise <notes>\`, or close the story.`);
         break;

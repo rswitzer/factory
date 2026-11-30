@@ -298,7 +298,7 @@ export function unmetCriteria(implementationMd, criteria) {
   return out;
 }
 
-function checkSlice({ slice, issueNumber, dir, docs, errors }) {
+export function checkSlice({ slice, issueNumber, dir, docs, errors }) {
   const { k, total, commits = [], changed = [], checks = [] } = slice;
   const s = planSlices(docs.plan).slices.find((x) => x.n === k);
   if (!s) {
@@ -313,7 +313,9 @@ function checkSlice({ slice, issueNumber, dir, docs, errors }) {
   if (!new RegExp(`^###\\s+Slice\\s+${k}\\b`, "mi").test(docs.implement)) {
     errors.push(`${label}: ${dir}/implementation.md has no "### Slice ${k}" entry`);
   }
-  if (changed.includes(`${dir}/progress.json`)) errors.push(`${label}: ${dir}/progress.json is written by the workflow; don't edit it`);
+  for (const f of ["progress.json", "verify.json"]) {
+    if (changed.includes(`${dir}/${f}`)) errors.push(`${label}: ${dir}/${f} is written by the workflow; don't edit it`);
+  }
   for (const c of checks) {
     if (!c.ok) errors.push(`${label}: ${c.name} failed${c.output ? `:\n${c.output}` : ""}`);
   }
