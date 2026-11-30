@@ -562,7 +562,8 @@ function advance() {
         break;
       }
       if (verdict.action === "blocked") {
-        editLabels(n, { add: ["blocked"], remove: [`phase:${phase}`] });
+        // Keep phase:review: route only takes `/revise` on a story with a phase label, and this comment asks for one.
+        editLabels(n, { add: ["blocked"] });
         gh(["issue", "edit", String(n), "--add-assignee", process.env.GITHUB_REPOSITORY_OWNER || ""]);
         say(`${REVIEW_MARKER("blocking")}Action needed: @${process.env.GITHUB_REPOSITORY_OWNER}, **Review stopped this story** (${link})${verdict.serious?.length ? " with a serious finding" : prior ? ", blocking again after one fix" : ""}:\n${verdict.problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}\n\nFix it on the branch and comment \`/revise <notes>\`, or close the story.`);
         break;
