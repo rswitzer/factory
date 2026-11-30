@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { DEFAULTS, fullGate, loadConfig } from "./config.mjs";
 import { checkpointCommand } from "./lib.mjs";
 import { parseNameOnlyLog, phaseScopedFiles } from "./scope.mjs";
+import { parseCounts } from "./verify-record.mjs";
 
 /** The default full gate; a project sets its own in .github/factory.config.json (`gates`). */
 export const FULL_GATE = fullGate(DEFAULTS);
@@ -16,7 +17,8 @@ export function runCheck(name, command, { cwd } = {}) {
   const output = `${r.stdout || ""}${r.stderr || ""}`;
   process.stderr.write(output);
   const tail = output.trim().split("\n").slice(-25).join("\n");
-  return { name, ok: r.status === 0, output: r.status === 0 ? "" : "```\n" + tail + "\n```" };
+  // #35: the command and its test counts go into verify.json for Review.
+  return { name, command, ok: r.status === 0, counts: parseCounts(output), output: r.status === 0 ? "" : "```\n" + tail + "\n```" };
 }
 
 /** Files the phase's scope rule sees: the story's non-merge commits since the base (see scope.mjs). */

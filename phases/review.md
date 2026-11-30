@@ -7,10 +7,17 @@
 
 **You see:** the story (`gh issue view {{ISSUE}} --comments`), the PR ({{PR}}: `gh pr view {{PR}}`, `gh pr diff {{PR}}`), `CLAUDE.md`, the project context above, and everything in `{{DIR}}/`.
 
+## The factory's verify run (#35)
+After every Implement slice, the workflow itself runs the slice's checkpoint and, on the last slice, the full gate. It records the results in `{{DIR}}/verify.json`. What that record says about the code you're reviewing:
+
+{{VERIFY}}
+
+A command above that **exited 0** on the code under review is proof for every acceptance criterion that `plan.md` or `structure.md` proves with that command (a criterion's `Verify:` or checkpoint command, or a chain containing it). Cite it in review.md as the evidence ("verify run: `npm run test:ui` exited 0, playwright 1225 passed"). It counts even when `implementation.md` says the session couldn't finish that command itself: long suites are left to the verify run on purpose. A command that **failed**, or a record that isn't for the code under review, proves nothing. The record proves only that the command passed: still check that the tests it runs actually test what each criterion asks.
+
 ## Two passes
 1. **Bug pass.** Run Claude Code's built-in review on the PR: `/code-review high {{PR}} --comment`. It posts its findings on the PR. Carry every finding that meets "Blocking means" below into `review.md`.
 2. **Story pass.** Check, yourself:
-   - every acceptance criterion against the code and tests (not against what `implementation.md` says);
+   - every acceptance criterion against the code and tests (not against what `implementation.md` says), with the verify run above as proof of the commands it ran;
    - **scope**: nothing changed outside the story and its "Out of scope" list;
    - **weakened tests or checks**: removed tests, new `.skip`/`.only`/`todo`, loosened assertions or thresholds, rules turned off (`eslint-disable`, `@ts-ignore`, axe or palette rules). A change a criterion requires is fine only if `implementation.md` justifies it.
 
