@@ -291,7 +291,7 @@ jobs:
       - name: Claude works the phase
         if: steps.pause.outputs.paused != 'true'
         id: claude
-        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         # #29: limits.claudeMinutes from the project's factory.config.json.
         timeout-minutes: ${{ fromJSON(needs.route.outputs.claude_minutes || '45') }}
         continue-on-error: true
