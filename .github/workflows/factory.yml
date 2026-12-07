@@ -159,7 +159,7 @@ jobs:
       ISSUE: ${{ needs.route.outputs.issue }}
       PHASE: ${{ needs.route.outputs.phase }}
       ATTEMPT: ${{ needs.route.outputs.attempt }}
-      # Turns on the Stop hook in .claude/settings.json (stop-check.mjs, S-62).
+      # Turns on the Stop hook in hooks/hooks.json (stop-check.mjs, S-62).
       FACTORY_RUN: "1"
     steps:
       # S-53: egress monitoring (audit mode; block mode is S-58).
