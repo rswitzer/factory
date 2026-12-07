@@ -70,6 +70,12 @@ test("auth failures: expired subscription token and App token, from fixture log 
   // The same words in a test run inside the verify step are not an auth failure.
   const testOutput = "##[group]Run anthropics/claude-code-action@v1\nall good\n##[group]Run node \"$FACTORY_DIR/scripts/phase.mjs\" verify 42 plan 1\n✔ OAuth token has expired fixture\n";
   assert.equal(classifyFailure({ log: testOutput }), null);
+  // The verify step as the workflow writes it now, on the factory's Node.
+  const factoryNode = '##[group]Run anthropics/claude-code-action@v1\nall good\n##[group]Run "$FACTORY_NODE" "$FACTORY_DIR/scripts/phase.mjs" verify "$ISSUE" "$PHASE" "$ATTEMPT"\n✔ OAuth token has expired fixture\n';
+  assert.equal(classifyFailure({ log: factoryNode }), null);
+  const wf = readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");
+  const verifyRun = wf.match(/name: Check the phase artifacts[\s\S]*?\n\s+run: \|\n\s+(.*)/)[1];
+  assert.ok(factoryNode.includes(`##[group]Run ${verifyRun}\n`), `the fixture's verify header matches factory.yml: ${verifyRun}`);
 
   const { args } = base([issue(42, ["in-progress", "phase:plan"])], { failures: [{ issue: 42, kind: "claude-auth" }], lastRunEndedAt: min(1) });
   const c = planReconcile(args).find((a) => a.op === "comment");
@@ -199,7 +205,7 @@ test("reconcile.yml: reusable, one at a time", () => {
   // The schedule, dispatch and after-each-factory-run triggers live in the project's caller.
   assert.match(yml, /on:\n  workflow_call:/);
   assert.match(yml, /concurrency:\n\s+group: reconcile/);
-  assert.match(yml, /node "\$FACTORY_DIR\/scripts\/reconcile\.mjs"/);
+  assert.match(yml, /"\$FACTORY_NODE" "\$FACTORY_DIR\/scripts\/reconcile\.mjs"/);
   const factory = readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");
   assert.match(factory, /group: factory-route/);
 });

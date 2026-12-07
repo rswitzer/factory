@@ -40,7 +40,8 @@ export function claudeStepLog(log) {
   const start = log.search(/##\[group\]Run anthropics\/claude-code-action/);
   if (start < 0) return "";
   const rest = log.slice(start);
-  const end = rest.search(/##\[group\]Run node "?\$FACTORY_DIR"?\/scripts\/phase\.mjs"? verify/);
+  // The verify step runs on the factory's Node: `"$FACTORY_NODE" "$FACTORY_DIR/…"` (older pins: `node "$FACTORY_DIR/…"`).
+  const end = rest.search(/##\[group\]Run (?:node|"?\$FACTORY_NODE"?) "?\$FACTORY_DIR"?\/scripts\/phase\.mjs"? verify/);
   return end < 0 ? rest : rest.slice(0, end);
 }
 

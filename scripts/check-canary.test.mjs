@@ -92,7 +92,7 @@ test("canary branches are always canary/…, never main or a feature/ branch", (
   // The weekly schedule lives in the project's caller (its own test checks the cron).
   assert.match(yml, /on:\n  workflow_call:/);
   assert.match(yml, /fixtures:\n\s+description:/);
-  assert.match(yml, /node "\$FACTORY_DIR\/scripts\/canary\.mjs"/);
+  assert.match(yml, /"\$FACTORY_NODE" "\$FACTORY_DIR\/scripts\/canary\.mjs"/);
   assert.doesNotMatch(yml.replace(/^\s*#.*$/gm, ""), /git push|ref: main\b|feature\//);
   const src = read("./canary.mjs");
   assert.match(src, /canaryBranchFor = \(date, fixture\) => `canary\/\$\{date\}-\$\{fixture\}`/);

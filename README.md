@@ -61,6 +61,11 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
 4. Add `.claude/factory/project-context.md`: the stack, the design rules, the paths and the doc sites that every phase prompt should know. The factory reads it, and the config, from the project's default branch, so a story can't change its own rules.
 5. Copy the issue templates to `.github/ISSUE_TEMPLATE/`. The hooks (the guard, format and lint, project rules, the Stop check) come with every factory run from `hooks/hooks.json`; a project needs no hook settings of its own. Projects upgrading from v0.1.0 remove the Stop hook from their `.claude/settings.json`, or it runs twice.
 
+## Node versions
+The factory runs on one Node version, the one in its `.nvmrc` (Node 24). Its `ci` tests on that version, and `package.json` `engines`, `.nvmrc` and every workflow's `node-version` must agree (`scripts/node-version.test.mjs`).
+- **The factory's own code always runs on it.** Every job sets up that Node before its first step that runs `node`, and records it as `FACTORY_NODE`. Every factory script and hook (the guard, format and lint, the Stop check) runs on `FACTORY_NODE`, not on the runner image's default Node or the project's.
+- **A project's `.nvmrc` sets the Node for the project's own work.** If the project has one, the phase job puts that version on `PATH` for `npm ci`, the base build, the gates, the tests and the screenshots, including the commands the hooks start. With no `.nvmrc`, the project's work runs on the factory's Node.
+
 ## Supply chain
 The factory holds itself to this, and projects get the checks:
 - **Exact versions and a cooldown.** `.npmrc` has `save-exact=true` and `min-release-age=7`. `scripts/check-lockfile-age.mjs` fails when a dependency isn't an exact version, a locked package doesn't come from the npm registry, or a version is under 7 days old. The only bypass is a Dependabot PR the owner labeled `allow-fresh` (pass `PR_AUTHOR` and `PR_LABELS`).
