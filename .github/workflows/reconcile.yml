@@ -70,7 +70,8 @@ jobs:
         with:
           app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
-          permission-actions: read
+          # #37: write, to start a phase again when its dispatch was cancelled before it ran.
+          permission-actions: write
           # S-50: the QRSPI cleanup repair commits a deletion on its own branch and opens a PR.
           permission-contents: write
           permission-issues: write
@@ -87,5 +88,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           FACTORY_PAUSED: ${{ inputs.paused }}
+          # #37: a dispatch record counts only when the factory App wrote it.
+          FACTORY_BOT: ${{ inputs.bot_login }}
         run: |
           "$FACTORY_NODE" "$FACTORY_DIR/scripts/reconcile.mjs"
