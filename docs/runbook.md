@@ -59,6 +59,11 @@ A phase run has three time limits, set in the project's `.github/factory.config.
 
 The Stop hook stops sending work back 5 minutes before `claudeMinutes`, so the agent's work is pushed before the step is killed. Each failure is retried like any other, up to 3 attempts.
 
+The Claude step also has a turn limit, `limits.maxTurns` (default 120, from 20 to 500) (#34). When a run goes over it, the story comment says "the Claude step went over its N-turn limit". "(Claude itself reported success)" after it means Claude finished its work and the action failed the step only for the turn count. The Stop hook's send-backs and denied tool calls count as turns, so a slice that is on track can go over.
+
+- **The step went over its turn limit.** Check the branch: the work is often pushed, and the retry picks it up. If it keeps happening, raise `limits.maxTurns`.
+- **"Claude was denied N tool calls; check `allowedTools`".** The comment adds this line when a run had 10 or more denied tool calls. Each one costs a turn. Open the run's Claude step to see which commands were denied. The allowed tools for each phase are in the factory's `scripts/phase.mjs`; if a command the project's checks need is missing, open a factory issue.
+
 - **Slow UI tests use up Claude's time.** Set `stopCheckpoint` to the checkpoint without the UI suite. The hook runs that; the check after Claude still runs the full checkpoint.
 - **The checks after Claude take 15 minutes on every slice.** The slice checkpoints run the whole UI suite. List its command in `prOnlyChecks` (`["npm run test:ui"]`). New stories then run only targeted specs in their slices, and the whole suite runs once, in `ci` on the PR. Stories already past Plan keep their old checkpoints.
 - **"port … is already used" in the checks.** A session killed at its limit left a test server running. List the port in `testPorts` and the workflow frees it before the checks.

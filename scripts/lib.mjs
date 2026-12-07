@@ -227,17 +227,61 @@ export function fallbackModel({ outcome = "", model = "", defaultModel = "" } = 
 
 // ---- #29: say which time limit a run hit ----
 
+/** The last `result` message of a Claude transcript (the action's execution file), or null. */
+export function claudeResult(transcript) {
+  let data;
+  try {
+    data = typeof transcript === "string" ? JSON.parse(transcript) : transcript;
+  } catch {
+    return null;
+  }
+  return (Array.isArray(data) ? data : [data]).filter((m) => m && m.type === "result").pop() || null;
+}
+
+// The action's own error when Claude finished but used more turns than --max-turns (#34).
+const OVER_TURNS = /(reported a successful result )?after (\d+) turns?, exceeding the configured maximum of (\d+)/;
+
+/**
+ * Whether the Claude step went over its turn limit (#34): `{ limit, reportedSuccess }` or null.
+ * `transcript` is the execution file's text, `logText` the action's error text when the caller has it,
+ * `maxTurns` the limit the step ran with. The action fails the step even when Claude's own result
+ * says "success", so the outcome alone can't tell this from a real failure.
+ */
+export function turnLimitHit({ transcript = "", logText = "", maxTurns = 0 } = {}) {
+  // Only the action's own text is searched: a transcript can quote this sentence without meaning it.
+  const said = OVER_TURNS.exec(logText);
+  if (said) return { limit: Number(said[3]), reportedSuccess: !!said[1] };
+  const result = claudeResult(transcript);
+  if (!result) return null;
+  if (result.subtype === "error_max_turns") return { limit: maxTurns, reportedSuccess: false };
+  if (maxTurns && result.num_turns > maxTurns) return { limit: maxTurns, reportedSuccess: result.subtype === "success" };
+  return null;
+}
+
 /**
  * The first error line for a Claude step that didn't succeed. `startedAt` and `now` are epoch
  * seconds; a run that used (nearly) all of `limitMinutes` hit the limit rather than failing.
+ * #34: a step that went over its turn limit says so (see turnLimitHit for the inputs).
  */
-export function claudeOutcomeError({ outcome = "", startedAt = 0, now = Date.now() / 1000, limitMinutes = 0 } = {}) {
+export function claudeOutcomeError({ outcome = "", startedAt = 0, now = Date.now() / 1000, limitMinutes = 0, maxTurns = 0, transcript = "", logText = "" } = {}) {
   if (!outcome || outcome === "success") return "";
+  const turns = turnLimitHit({ transcript, logText, maxTurns });
+  if (turns) {
+    const limit = turns.limit ? `its ${turns.limit}-turn limit` : "its turn limit";
+    return `the Claude step went over ${limit}${turns.reportedSuccess ? " (Claude itself reported success)" : ""}; raise \`limits.maxTurns\` in factory.config.json if this keeps happening`;
+  }
   if (limitMinutes && startedAt && now - startedAt >= limitMinutes * 60 - 60) {
     return `the Claude step hit its ${limitMinutes}-minute limit before it finished (raise \`limits.claudeMinutes\` in factory.config.json if this keeps happening)`;
   }
   return `the Claude step ended with "${outcome}"`;
 }
+
+/** Denied tool calls cost turns; from this many on, the story comment says so (#34). */
+export const DENIALS_WORTH_A_LINE = 10;
+
+/** The comment line for a run with many denied tool calls, or "" (#34). */
+export const denialsLine = (count) =>
+  Number.isInteger(count) && count >= DENIALS_WORTH_A_LINE ? `Claude was denied ${count} tool calls; check \`allowedTools\`.` : "";
 
 /** The error when the artifact checks wrote no result: they hit their limit or were cancelled. */
 export const noCheckResultError = (checkMinutes) =>

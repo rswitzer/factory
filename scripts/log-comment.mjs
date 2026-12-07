@@ -2,7 +2,7 @@
 // summary when the story merges. The rows ride along in the comment as base64 JSON, so each run
 // re-renders the table without any other state.
 import { readFileSync, existsSync } from "node:fs";
-import { gh, ghJson } from "./lib.mjs";
+import { claudeResult, gh, ghJson } from "./lib.mjs";
 
 export const LOG_MARKER = "<!-- factory-log -->";
 const DATA = /<!-- factory-log-data:([A-Za-z0-9+/=]*) -->/;
@@ -18,15 +18,12 @@ export function parseLog(body = "") {
   }
 }
 
-/** Turns and tokens from a Claude transcript (the action's execution file), or null if it reports none. */
+/**
+ * Turns, tokens and denied tool calls (#34) from a Claude transcript (the action's execution file),
+ * or null if it reports none.
+ */
 export function usageFrom(transcript) {
-  let data;
-  try {
-    data = typeof transcript === "string" ? JSON.parse(transcript) : transcript;
-  } catch {
-    return null;
-  }
-  const result = (Array.isArray(data) ? data : [data]).filter((m) => m && m.type === "result").pop();
+  const result = claudeResult(transcript);
   if (!result) return null;
   // The action's result may carry turns and cost but no token counts; those stay null ("not reported").
   const u = result.usage;
@@ -37,6 +34,8 @@ export function usageFrom(transcript) {
     input: tokens ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) : null,
     output: tokens ? u.output_tokens || 0 : null,
     cost: result.total_cost_usd ?? null,
+    // The action's file carries a count; the CLI's own result carries the list.
+    denials: result.permission_denials_count ?? (Array.isArray(result.permission_denials) ? result.permission_denials.length : null),
   };
 }
 

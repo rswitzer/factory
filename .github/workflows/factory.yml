@@ -91,6 +91,8 @@ jobs:
       check_minutes: ${{ steps.limits.outputs.check_minutes }}
       job_minutes: ${{ steps.limits.outputs.job_minutes }}
       stop_minutes: ${{ steps.limits.outputs.stop_minutes }}
+      # #34: the Claude step's turn limit (limits.maxTurns).
+      max_turns: ${{ steps.limits.outputs.max_turns }}
       test_ports: ${{ steps.limits.outputs.test_ports }}
     steps:
       # S-53: egress monitoring (audit mode; block mode is S-58).
@@ -327,8 +329,9 @@ jobs:
           prompt: ${{ steps.prep.outputs.prompt }}
           # The phase's model and effort come from scripts/models.json (S-41).
           # S-75: the story's images, saved by prepare, are opened from outside the checkout.
+          # #34: the turn limit is limits.maxTurns from the project's factory.config.json.
           claude_args: >-
-            --max-turns 80
+            --max-turns ${{ needs.route.outputs.max_turns || '120' }}
             --settings ${{ steps.hooks.outputs.path }}
             --model ${{ steps.prep.outputs.model }}
             ${{ steps.prep.outputs.effort != '' && format('--effort {0}', steps.prep.outputs.effort) || '' }}
@@ -406,6 +409,9 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           FACTORY_CLAUDE_MINUTES: ${{ needs.route.outputs.claude_minutes }}
+          # #34: a step that went over its turn limit is named in the story comment.
+          FACTORY_MAX_TURNS: ${{ needs.route.outputs.max_turns || '120' }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           SLICE: ${{ steps.prep.outputs.slice }}
           ALLOW_WORKFLOWS: ${{ steps.prep.outputs.allow_workflows == 'true' && '1' || '' }}
         run: |
@@ -466,7 +472,7 @@ jobs:
           FACTORY_CHECK_MINUTES: ${{ needs.route.outputs.check_minutes }}
           # A retry keeps the notes this run started with (the reviewer's, Review's or the failed ci log).
           FACTORY_NOTES: ${{ needs.route.outputs.notes }}
-          # S-55: turns and tokens for the story's log comment.
+          # S-55: turns and tokens for the story's log comment. #34: and denied tool calls.
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
           "$FACTORY_NODE" "$FACTORY_DIR/scripts/phase.mjs" advance "$ISSUE" "$PHASE" "$ATTEMPT"

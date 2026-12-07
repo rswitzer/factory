@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkPhase, contradictionComment } from "./check-phase.mjs";
-import { logRun, rowFromEnv } from "./log-comment.mjs";
+import { logRun, rowFromEnv, usageFrom } from "./log-comment.mjs";
 import { backNotes, decideReview, REVIEW_MARKER } from "./decide-review.mjs";
 import { LABEL, labelGrantedByOwner } from "./allow-workflows.mjs";
 import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mjs";
@@ -38,6 +38,7 @@ import {
   wrapUntrusted,
   fallbackModel,
   claudeOutcomeError,
+  denialsLine,
   noCheckResultError,
   modelLine,
   parseCriteria,
@@ -372,6 +373,9 @@ function verify() {
       outcome: process.env.CLAUDE_OUTCOME,
       startedAt: Number(process.env.FACTORY_CLAUDE_START) || 0,
       limitMinutes: Number(process.env.FACTORY_CLAUDE_MINUTES) || 0,
+      // #34: the execution file shows a step that went over its turn limit.
+      maxTurns: Number(process.env.FACTORY_MAX_TURNS) || 0,
+      transcript: executionText(),
     });
     if (claudeError) {
       result.errors.unshift(claudeError);
@@ -431,10 +435,18 @@ function lockHolder(self) {
   return h ? h.number : null;
 }
 
+/** The Claude action's execution file, or "" when the step wrote none. */
+function executionText() {
+  const file = process.env.EXECUTION_FILE;
+  return file && existsSync(file) ? readFileSync(file, "utf8") : "";
+}
+
 function advance() {
   // Every comment names the model this run used (S-41).
   const line = modelLine({ model: process.env.MODEL, effort: process.env.EFFORT });
-  const say = (body) => comment(n, line ? `${body}\n\n${line}` : body);
+  // #34: many denied tool calls cost turns, so the comment points at the allowed tools.
+  const denied = denialsLine(usageFrom(executionText())?.denials);
+  const say = (body) => comment(n, [body, denied, line].filter(Boolean).join("\n\n"));
   // A model override (the default-model fallback below) sticks for this phase's retries.
   const keepModel = process.env.FACTORY_MODEL || "";
   const result = existsSync(RESULT_FILE) ? JSON.parse(readFileSync(RESULT_FILE, "utf8")) : { ok: false, errors: [noCheckResultError(Number(process.env.FACTORY_CHECK_MINUTES) || 0)] };

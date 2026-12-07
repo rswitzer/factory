@@ -22,7 +22,9 @@ export const DEFAULTS = {
   canary: { dir: ".github/factory/canary", allowedHosts: [] },
   // #29: time limits for a phase run, in minutes. The job limit must cover Claude, the checks after
   // it and the screenshots, so a slow UI suite fails a step with a reason instead of cancelling the job.
-  limits: { claudeMinutes: 45, checkMinutes: 20, jobMinutes: 75 },
+  // #34: maxTurns is the Claude step's --max-turns. The Stop hook's send-backs and denied tool calls
+  // count as turns, so a slice that is on track can need more than the 80 that used to be fixed.
+  limits: { claudeMinutes: 45, checkMinutes: 20, jobMinutes: 75, maxTurns: 120 },
   // #29: the checkpoint the Stop hook runs inside Claude's budget. Blank means the slice's own
   // checkpoint. Projects with a slow UI suite leave it out here; the check after Claude still runs it.
   stopCheckpoint: "",
@@ -36,6 +38,9 @@ export const DEFAULTS = {
 
 /** The smallest gap allowed between the job limit and the Claude limit (checks plus screenshots). */
 export const JOB_HEADROOM_MINUTES = 25;
+/** #34: the range `limits.maxTurns` may take. */
+export const MIN_TURNS = 20;
+export const MAX_TURNS = 500;
 
 /** A file from the project's default branch (falls back to the working tree outside a repo). */
 export function readProjectFile(path, { branch = process.env.DEFAULT_BRANCH || "main", cwd = process.cwd() } = {}) {
@@ -80,7 +85,11 @@ export function validateConfig(obj) {
     if (!l || typeof l !== "object" || Array.isArray(l)) errors.push("limits must be an object");
     else {
       for (const k of Object.keys(l)) if (!(k in DEFAULTS.limits)) errors.push(`limits.${k}: only ${Object.keys(DEFAULTS.limits).join(", ")}`);
-      for (const [k, v] of Object.entries(l)) if (k in DEFAULTS.limits && (!Number.isInteger(v) || v < 1 || v > 360)) errors.push(`limits.${k} must be a whole number of minutes from 1 to 360`);
+      for (const [k, v] of Object.entries(l)) {
+        if (k === "maxTurns") {
+          if (!Number.isInteger(v) || v < MIN_TURNS || v > MAX_TURNS) errors.push(`limits.maxTurns must be a whole number of turns from ${MIN_TURNS} to ${MAX_TURNS}`);
+        } else if (k in DEFAULTS.limits && (!Number.isInteger(v) || v < 1 || v > 360)) errors.push(`limits.${k} must be a whole number of minutes from 1 to 360`);
+      }
       const m = { ...DEFAULTS.limits, ...l };
       if (Number.isInteger(m.jobMinutes) && Number.isInteger(m.claudeMinutes) && m.jobMinutes < m.claudeMinutes + JOB_HEADROOM_MINUTES) {
         errors.push(`limits.jobMinutes (${m.jobMinutes}) must be at least limits.claudeMinutes + ${JOB_HEADROOM_MINUTES} (${m.claudeMinutes + JOB_HEADROOM_MINUTES})`);

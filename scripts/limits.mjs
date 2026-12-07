@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Time limits and test ports for a phase run (#29), read from the project's factory.config.json.
+// Time limits, the turn limit (#34) and test ports for a phase run (#29), read from the project's
+// factory.config.json.
 // The route job runs this and passes the values to the phase job, whose `timeout-minutes` can only
 // come from job outputs. An unreadable config falls back to the defaults (route reports the problem).
 //   node "$FACTORY_DIR/scripts/limits.mjs"   -> appends claude_minutes, check_minutes, job_minutes,
-//                                               stop_minutes and test_ports to $GITHUB_OUTPUT
+//                                               stop_minutes, max_turns and test_ports to $GITHUB_OUTPUT
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DEFAULTS, loadConfig } from "./config.mjs";
@@ -21,7 +22,7 @@ export function limitOutputs(load = loadConfig) {
     config = structuredClone(DEFAULTS);
     warning = `factory.config.json unreadable, using default limits: ${e.message}`;
   }
-  const { claudeMinutes, checkMinutes, jobMinutes } = config.limits;
+  const { claudeMinutes, checkMinutes, jobMinutes, maxTurns } = config.limits;
   return {
     warning,
     outputs: {
@@ -29,6 +30,7 @@ export function limitOutputs(load = loadConfig) {
       check_minutes: String(checkMinutes),
       job_minutes: String(jobMinutes),
       stop_minutes: String(Math.max(1, claudeMinutes - STOP_MARGIN_MINUTES)),
+      max_turns: String(maxTurns),
       test_ports: config.testPorts.join(" "),
     },
   };
