@@ -38,6 +38,8 @@ Add each slice's proof to `## How to review` as you go. Commit it with the slice
 ## A fix round (#29)
 When the run notes say "Review found blocking problems" or "`ci` failed on the PR", the slice's steps are already committed. For a `ci` failure, the notes carry the failed steps and the end of the log: run only the failing tests to reproduce and check your fix. Make only the listed fixes, one commit each (`#{{ISSUE}} step <k>: fix <what>`; the workflow checks for at least one, not for the slice's earlier steps again), update `implementation.md`, run the slice's checkpoint once, push and stop. Don't redo the slice's other steps or re-run commands you don't need: the session has a time limit, and the workflow checks everything again after you stop.
 
+Review can send a story back more than once (#26). From the second fix round on, the notes also list the findings of every earlier round, under "Round 1:", "Round 2:" and so on. Those are already fixed and are not work for this run. Read them before you change anything, so your fix doesn't undo one of them. If a fix in this round can't be made without undoing an earlier one, don't pick a side: say so under `## Deviations` in `implementation.md`, and Review will raise it with the owner.
+
 ## The last slice
 The last slice also has the `### Final` steps. Run the full gate: `{{FULL_GATE}}` (the workflow runs it again). Make sure `## How to review` covers every AC.
 

@@ -31,6 +31,13 @@ A command above that **exited 0** on the code under review is proof for every ac
 
 Mark a blocking finding **serious** when it can't wait for one more Implement run: a security problem, data loss, or a test or check weakened to hide a failure. Style, naming, duplication and cleanup are **non-blocking**; they go on the PR as comments only.
 
+Mark a blocking finding **needs-owner** (#26) when another Implement run can't fix it inside this story, so the owner has to decide:
+- an acceptance criterion contradicts another criterion or the approved design (`{{DIR}}/design.md`);
+- the fix needs a change outside the story's scope (its "Out of scope" list, or files the story doesn't cover);
+- the fix needs a product decision: the story doesn't say which of two reasonable behaviours is wanted.
+
+Say in the finding what the owner has to decide. Don't use it for a bug that is merely hard: if Implement can fix it within the story as written, it is plain **blocking**. A finding that is both is tagged `**blocking, serious, needs-owner**`.
+
 ## Write `{{DIR}}/review.md` (checked)
 ```
 # Review: #{{ISSUE}}
@@ -38,6 +45,7 @@ Mark a blocking finding **serious** when it can't wait for one more Implement ru
 ## Findings
 - **blocking** (`path/to/file.ts:42`): what is wrong and what it breaks.
 - **blocking, serious** (`tests/x.test.ts:10`): ...
+- **blocking, needs-owner** (`{{DIR}}/design.md`): what can't be fixed inside this story, and what the owner has to decide.
 - **non-blocking** (`path/to/file.ts:7`): ...
 
 ## Acceptance criteria
@@ -48,4 +56,4 @@ Mark a blocking finding **serious** when it can't wait for one more Implement ru
 - Every AC from the story appears, `met` or `unmet`, with evidence. `[human]` ACs: say what the reviewer should look at and mark them `met` if the code side is done.
 - Change no file except `review.md`. Commit it with the message "qrspi(#{{ISSUE}}): review" and run `git push origin {{BRANCH}}`.
 
-The workflow decides what happens next from `review.md`: nothing blocking means the PR goes to the reviewer; blocking findings send the story back to Implement once; blocking again, or anything serious, stops the story for the reviewer.
+The workflow decides what happens next from `review.md`: nothing blocking means the PR goes to the reviewer. Blocking findings send the story back to Implement, and you review it again, for as long as each review has fewer blocking problems (blocking findings plus unmet criteria) than the one before, up to the project's limit of fix rounds. Anything **serious** or **needs-owner** stops the story for the owner at once. So list every blocking problem you find in each review, not only the first: a problem you hold back for the next review looks like no progress and stops the story.

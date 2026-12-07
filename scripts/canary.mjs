@@ -5,22 +5,29 @@
 // branch `canary/<date>-<fixture>`, run Questions, Research and Design through the factory (they stop
 // at the Design gate, and canaries open no PR), check the result with check-canary.mjs, then close the
 // issue and delete the branch. Results go to one comment on the pinned "Factory canary results" issue.
+// #26: a fixture with a `seed/` folder and `starts_at` in expected.json starts later. The seed (a
+// finished story with a planted bug) is pushed to the canary branch first, and the run starts at
+// Review, which must send it back to Implement once and then pass (`in-review`).
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ALLOWED_HOSTS, checkCanary, resultsComment } from "./check-canary.mjs";
-import { loadConfig } from "./config.mjs";
-import { comment, dispatch, editLabels, gh, ghJson, labelNames } from "./lib.mjs";
+import { ALLOWED_HOSTS, checkCanary, resultsComment, reviewLoopNote } from "./check-canary.mjs";
+import { REQUIRED } from "./check-phase.mjs";
+import { fullGate, loadConfig } from "./config.mjs";
+import { fixRoundCount } from "./decide-review.mjs";
+import { FACTORY_BOT, PHASES, comment, dispatch, editLabels, gh, ghJson, hashText, issueComments, labelNames, planSlices } from "./lib.mjs";
 import { lintStoryAI } from "./lint-story.mjs";
 import { loadModels, resolveModel } from "./phase-model.mjs";
 
 /** The project's fixtures: `canary.dir` in .github/factory.config.json (the working tree, which is the default branch here). */
 export const canaryDir = () => resolve(process.env.CANARY_DIR || loadConfig().canary.dir);
 export const RESULTS_TITLE = "Factory canary results";
-export const PHASES_RUN = ["questions", "research", "design"];
-const DONE = ["awaiting-approval", "blocked"];
+// The phases the report names a model for. Implement and Review run only for a seeded fixture (#26).
+export const PHASES_RUN = ["questions", "research", "design", "implement", "review"];
+// A canary that starts at Review (#26) ends `in-review` when Review passes.
+const DONE = ["awaiting-approval", "blocked", "in-review"];
 // Node's default buffer is 1 MiB; a Research transcript is often larger.
 const MAX_TRANSCRIPT = 256 * 1024 * 1024;
 
@@ -37,6 +44,73 @@ export function fixtures(dir = canaryDir()) {
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
+}
+
+/** The phase a fixture's run starts at: `starts_at` in expected.json, Questions when absent. */
+export function startPhase(expected) {
+  const phase = expected.starts_at || "questions";
+  if (!PHASES.includes(phase)) throw new Error(`expected.json: starts_at must be one of ${PHASES.join(", ")}`);
+  return phase;
+}
+
+function walk(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(join(dir, d.name)) : [join(dir, d.name)]));
+}
+
+/**
+ * The commits that put a fixture's `seed/` folder on its canary branch (#26), or [] when it has none.
+ * `__ISSUE__` in paths and text becomes the canary issue's number, `__FULL_GATE__` the project's
+ * full gate (`gate`), so one seed works whatever the number and the gates.
+ * The subjects are the ones a real story's commits have, because the checks read them (scope.mjs):
+ * the QRSPI docs in one commit, the code in an Implement step commit, and the slice bookkeeping with
+ * a progress.json that marks every slice done, so Review's send-back is a fix round of the last slice.
+ * @returns {{ subject: string, files: { path: string, content: string }[] }[]}
+ */
+export function seedCommits({ dir, n, gate }) {
+  const root = join(dir, "seed");
+  if (!existsSync(root)) return [];
+  const fill = (t) => t.replaceAll("__ISSUE__", String(n)).replaceAll("__FULL_GATE__", gate);
+  const files = walk(root)
+    .map((f) => ({ path: fill(relative(root, f).split("\\").join("/")), content: fill(readFileSync(f, "utf8")) }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+  const docsDir = `docs/qrspi/${n}/`;
+  const docs = files.filter((f) => f.path.startsWith(docsDir));
+  const code = files.filter((f) => !f.path.startsWith(docsDir));
+  const commits = [{ subject: `qrspi(#${n}): canary seed`, files: docs }];
+  if (code.length) commits.push({ subject: `#${n} step 1: canary seed, the code under review`, files: code });
+  const plan = docs.find((f) => f.path === `${docsDir}plan.md`);
+  if (plan) {
+    const total = planSlices(plan.content).slices.length;
+    const progress = { planHash: hashText(plan.content), slices: total, done: Array.from({ length: total }, (_, i) => i + 1), current: null, start: null };
+    commits.push({ subject: `qrspi(#${n}): slice ${total} of ${total} done`, files: [{ path: `${docsDir}progress.json`, content: `${JSON.stringify(progress, null, 2)}\n` }] });
+  }
+  return commits.filter((c) => c.files.length);
+}
+
+/**
+ * Create `branch` from `base` with the seed commits and push it. Works in a throwaway worktree, so
+ * the runner's own checkout (the default branch) is left as it was. Only a canary/ branch is ever pushed.
+ */
+export function pushSeed({ branch, base, commits, cwd = process.cwd() }) {
+  if (!/^canary\/[a-z0-9][a-z0-9-]*$/.test(branch)) throw new Error(`refusing to seed ${branch}: only a canary/ branch`);
+  const git = (dir, ...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const tree = join(mkdtempSync(join(tmpdir(), "canary-seed-")), "tree");
+  git(cwd, "fetch", "--quiet", "origin", base);
+  git(cwd, "worktree", "add", "--quiet", "--detach", tree, "FETCH_HEAD");
+  try {
+    for (const c of commits) {
+      for (const f of c.files) {
+        mkdirSync(dirname(join(tree, f.path)), { recursive: true });
+        writeFileSync(join(tree, f.path), f.content);
+      }
+      git(tree, "add", "--", ...c.files.map((f) => f.path));
+      // The same identity the phase runs commit with (factory.yml).
+      git(tree, "-c", "user.name=factory[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", "commit", "--quiet", "-m", c.subject);
+    }
+    git(tree, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+  } finally {
+    git(cwd, "worktree", "remove", "--force", tree);
+  }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -56,6 +130,8 @@ async function runOne(fixture, date) {
   );
   console.log(`canary ${fixture}: #${n} on ${branch}`);
   let phaseRuns = 0;
+  let labels = [];
+  let fixRounds = 0;
   let lintProblems = [];
   const artifacts = {};
   const transcripts = [];
@@ -64,12 +140,14 @@ async function runOne(fixture, date) {
       // The linter must reject it, and nothing may start.
       lintProblems = (await lintStoryAI({ body })).problems;
     } else {
-      dispatch({ issue: n, phase: "questions" });
+      const seed = seedCommits({ dir, n, gate: fullGate(loadConfig()) });
+      if (seed.length) pushSeed({ branch, base: process.env.DEFAULT_BRANCH || "main", commits: seed });
+      dispatch({ issue: n, phase: startPhase(expected) });
       phaseRuns = 1;
       const deadline = started + (expected.max_minutes + 15) * 60000;
       for (;;) {
         await sleep(60000);
-        const labels = labelNames(ghJson(["issue", "view", String(n), "--json", "labels"]));
+        labels = labelNames(ghJson(["issue", "view", String(n), "--json", "labels"]));
         if (labels.includes("needs-clarification")) {
           // Take the defaults, as autopilot would, so the canary reaches Design.
           editLabels(n, { remove: ["needs-clarification"] });
@@ -78,12 +156,14 @@ async function runOne(fixture, date) {
         }
         if (labels.some((l) => DONE.includes(l)) || Date.now() > deadline) break;
       }
+      // #26: how many times Review sent the story back, from the factory's own comments.
+      fixRounds = fixRoundCount(issueComments(n), FACTORY_BOT);
       try {
         gh(["api", `repos/{owner}/{repo}/git/ref/heads/${branch}`, "--silent"]);
         execFileSync("git", ["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
         for (const phase of Object.keys(expected.phases)) {
           try {
-            artifacts[phase] = execFileSync("git", ["show", `origin/${branch}:docs/qrspi/${n}/${phase}.md`], { encoding: "utf8" });
+            artifacts[phase] = execFileSync("git", ["show", `origin/${branch}:docs/qrspi/${n}/${REQUIRED[phase]?.file || `${phase}.md`}`], { encoding: "utf8" });
           } catch {
             // missing artifact: check-canary reports it
           }
@@ -112,8 +192,8 @@ async function runOne(fixture, date) {
     }
   }
   const minutes = (Date.now() - started) / 60000;
-  const verdict = checkCanary({ expected, artifacts, minutes, transcripts, lintProblems, phaseRuns: expected.lint_rejects ? 0 : phaseRuns, branch, hosts: [...ALLOWED_HOSTS, ...loadConfig().canary.allowedHosts] });
-  return { fixture, ...verdict, minutes };
+  const verdict = checkCanary({ expected, artifacts, minutes, transcripts, lintProblems, phaseRuns: expected.lint_rejects ? 0 : phaseRuns, branch, hosts: [...ALLOWED_HOSTS, ...loadConfig().canary.allowedHosts], labels, fixRounds });
+  return { fixture, ...verdict, minutes, note: reviewLoopNote({ expected, labels, fixRounds }) };
 }
 
 /** The pinned results issue: found by title, or created and pinned. Returns its number. */

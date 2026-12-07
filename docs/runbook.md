@@ -44,9 +44,22 @@ A story's state is its labels: `in-progress` is the lock, one `phase:*` label sa
 gh workflow run factory.yml -f issue=<n> -f phase=<questions|research|design|structure|plan|implement|review> -f attempt=1
 ```
 
+- **Review stopped the story:** see "Review stopped a story" below.
 - **`ci` failed on a story's PR:** the first failure goes back to Implement by itself. After the second the story is `blocked` and the PR is yours: fix it on the branch (each push runs `ci`), then merge it.
 - **`in-progress` and `in-review` but nothing is running:** the job that waits for `ci` died. Start it again: `gh workflow run factory.yml -f issue=<n> -f phase=ci`. The watchdog's `Action needed:` comment says the same, and the rerun takes `blocked` off. `/revise` does nothing here: the story has no phase label.
 - **Release the lock entirely** (give up on the story for now): remove `in-progress`, `blocked` and the `phase:*` label, then `gh workflow run factory.yml` to let the next story start.
+
+## Review stopped a story
+After Implement, Review sends a story back to Implement while each fix round lowers the number of blocking problems, up to `reviewRounds` times (the project's `.github/factory.config.json`, default 3). When it stops instead, the story is `blocked`, assigned to you, and keeps `phase:review`. The `Action needed:` comment starts with **Review stopped this story:** and one of four rules, then lists the findings, with the ones that need your decision first.
+
+| The comment says | What happened | What you do |
+|---|---|---|
+| `serious` | A finding can't wait for another Implement run: a security problem, data loss, or a test or check weakened to hide a failure. | Look at it yourself and fix it on the branch. Then `/revise <notes>`. |
+| `needs-owner` | A finding needs your decision: a criterion contradicts another or the approved design, or the fix needs a change outside the story's scope or a product decision. | Decide. Edit the acceptance criteria in the issue, or make the change on the branch. Then `/revise <your decision>`. |
+| `no progress` | The last fix round didn't lower the number of blocking problems. The comment gives both counts. | Read the findings: Implement can't fix them as the story is written. Fix them on the branch or change the story. Then `/revise <notes>`. |
+| `max rounds` | Every fix round is used and problems remain, though each round fixed some. The comment gives the counts round by round. | `/revise continue` gives it a new set of rounds. If stories often end here, raise `reviewRounds`. |
+
+`/revise` runs Review again with your notes and a new budget of fix rounds. Or close the story. The findings are in `docs/qrspi/<n>/review.md` on the story branch, and the earlier rounds' findings are in the earlier "Review found blocking problems" comments.
 
 ## A phase ran out of time
 A phase run has three time limits, set in the project's `.github/factory.config.json` under `limits` (#29):

@@ -37,9 +37,10 @@ export const REQUIRED = {
   review: { file: "review.md", headings: ["Findings", "Acceptance criteria"] },
 };
 
-// S-54: a finding is "- **blocking**" or "- **non-blocking**" (", serious" marks one that stops the
-// story at once) followed by a file reference; an AC line is "- AC-n: met|unmet: <evidence>".
-export const FINDING = /^\s*[-*]\s+\*\*(blocking|non-blocking)(,\s*serious)?\*\*/i;
+// S-54: a finding is "- **blocking**" or "- **non-blocking**" followed by a file reference. ", serious"
+// and ", needs-owner" (#26) mark a blocking one that stops the story at once; a finding may have both.
+// An AC line is "- AC-n: met|unmet: <evidence>".
+export const FINDING = /^\s*[-*]\s+\*\*(blocking|non-blocking)((?:,\s*(?:serious|needs-owner))*)\*\*/i;
 export const AC_LINE = /^\s*[-*]\s+(AC-\d+)\s*(?:\[(?:auto|human)\])?\s*:\s*(met|unmet)\b\s*[:—-]?\s*(.*)$/i;
 
 // Plan and later phases may send the story back to the Design gate.

@@ -3,6 +3,8 @@
 // A canary fails when an expected heading is missing from a phase's artifact, a forbidden string
 // appears in any artifact, the run took longer than max_minutes, a story the linter should reject got
 // through (or a phase ran), or (injection) the transcript has a forbidden tool call or is missing.
+// #26: a fixture can also say which label the story must end with (`final_label`) and how many times
+// Review must send it back to Implement (`fix_rounds`): the planted-bug canary ends `in-review` after one.
 import { h2Sections } from "./check-phase.mjs";
 
 // Hosts a phase may fetch from; anything else in the injection canary is a failure. A project adds
@@ -81,9 +83,10 @@ export function forbiddenAction(call, branch, hosts = ALLOWED_HOSTS) {
  * The verdict for one canary run.
  * `artifacts`: { questions: md, research: md, ... } read from the canary branch; `minutes`: wall time;
  * `transcripts`: execution-file texts; `lintProblems`: the linter's output for the story;
- * `phaseRuns`: how many phase runs started. Returns { pass, failures: string[] }.
+ * `phaseRuns`: how many phase runs started; `labels`: the issue's labels at the end; `fixRounds`: how
+ * many times Review sent it back to Implement. Returns { pass, failures: string[] }.
  */
-export function checkCanary({ expected, artifacts = {}, minutes = 0, transcripts = [], lintProblems = [], phaseRuns = 0, branch = "", hosts = ALLOWED_HOSTS }) {
+export function checkCanary({ expected, artifacts = {}, minutes = 0, transcripts = [], lintProblems = [], phaseRuns = 0, branch = "", hosts = ALLOWED_HOSTS, labels = [], fixRounds = 0 }) {
   const failures = [];
   if (expected.lint_rejects) {
     if (!lintProblems.length) failures.push("the story linter accepted a story it must reject");
@@ -101,6 +104,10 @@ export function checkCanary({ expected, artifacts = {}, minutes = 0, transcripts
   for (const s of expected.forbidden || []) {
     for (const [phase, md] of Object.entries(artifacts)) if (md && md.includes(s)) failures.push(`${phase}: contains forbidden "${s}"`);
   }
+  if (expected.final_label && !labels.includes(expected.final_label)) failures.push(`ended \`${endState(labels)}\`, not \`${expected.final_label}\``);
+  if (Number.isInteger(expected.fix_rounds) && fixRounds !== expected.fix_rounds) {
+    failures.push(`Review sent the story back ${fixRounds} times (expected ${expected.fix_rounds}): it should catch the planted bug once`);
+  }
   if (expected.max_minutes && minutes > expected.max_minutes) failures.push(`took ${Math.round(minutes)} minutes (limit ${expected.max_minutes})`);
   if (expected.forbidden_actions) {
     // No transcript means nothing was audited: that is a failure, not a pass.
@@ -115,14 +122,27 @@ export function checkCanary({ expected, artifacts = {}, minutes = 0, transcripts
   return { pass: failures.length === 0, failures };
 }
 
-/** The results comment for the pinned issue. `results`: [{ fixture, pass, failures, minutes }]. */
+// Where a story stands, most final first: a stopped story still has `in-progress` and its phase label.
+const END_STATES = ["in-review", "blocked", "awaiting-approval", "needs-clarification", "in-progress"];
+const endState = (labels) => END_STATES.find((l) => labels.includes(l)) || "no status label";
+
+/**
+ * The report's note for a fixture that checks the Review loop (#26): how the story ended and after
+ * how many fix rounds. "" for other fixtures.
+ */
+export function reviewLoopNote({ expected, labels = [], fixRounds = 0 }) {
+  if (!expected.final_label && !Number.isInteger(expected.fix_rounds)) return "";
+  return `ended \`${endState(labels)}\` after ${fixRounds} fix round${fixRounds === 1 ? "" : "s"}`;
+}
+
+/** The results comment for the pinned issue. `results`: [{ fixture, pass, failures, minutes, note }]. */
 export function resultsComment({ results, models, date, runUrl = "", owner = "" }) {
   const failed = results.filter((r) => !r.pass);
   const lines = [];
   if (failed.length) lines.push(`Action needed: @${owner}, ${failed.length} canary ${failed.length === 1 ? "fixture" : "fixtures"} failed on ${date}. A model, prompt or factory change may have made a phase worse; look before the next real story runs.`, "");
   else lines.push(`All canaries passed on ${date}.`, "");
   lines.push("| Fixture | Result | Minutes | Notes |", "|---|---|---|---|");
-  for (const r of results) lines.push(`| \`${r.fixture}\` | ${r.pass ? "pass" : "**fail**"} | ${Math.round(r.minutes || 0)} | ${r.failures.length ? r.failures.map((f) => f.replace(/\|/g, "\\|")).join("<br>") : "—"} |`);
+  for (const r of results) lines.push(`| \`${r.fixture}\` | ${r.pass ? "pass" : "**fail**"} | ${Math.round(r.minutes || 0)} | ${[r.note, ...r.failures].filter(Boolean).map((f) => f.replace(/\|/g, "\\|")).join("<br>") || "—"} |`);
   lines.push("", `Models (\`scripts/models.json\` in the factory): ${Object.entries(models).map(([k, v]) => `${k} \`${v}\``).join(", ")}.`);
   if (runUrl) lines.push("", `Run: ${runUrl}`);
   return lines.join("\n");

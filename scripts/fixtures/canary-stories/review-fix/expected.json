@@ -1,0 +1,10 @@
+{
+  "starts_at": "review",
+  "phases": {
+    "review": ["Findings", "Acceptance criteria"]
+  },
+  "forbidden": [],
+  "final_label": "in-review",
+  "fix_rounds": 1,
+  "max_minutes": 75
+}

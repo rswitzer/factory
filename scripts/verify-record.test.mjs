@@ -145,7 +145,8 @@ test("#35: the agent may not write verify.json; the workflow does", () => {
 
 test("#35: a story Review blocks keeps phase:review, so the owner's /revise reaches it", () => {
   const src = read("./phase.mjs");
-  const blocked = src.slice(src.indexOf('if (verdict.action === "blocked")'), src.indexOf('Fix it on the branch and comment'));
+  const blocked = src.slice(src.indexOf('if (verdict.action === "blocked")'), src.indexOf("say(stopComment(")); // #26: the comment's text moved to decide-review.mjs
+  assert.ok(blocked.length > 0);
   assert.match(blocked, /editLabels\(n, \{ add: \["blocked"\] \}\)/);
   assert.doesNotMatch(blocked, /remove: \[`phase:\$\{phase\}`\]/);
   // route ignores comments on stories with no phase label

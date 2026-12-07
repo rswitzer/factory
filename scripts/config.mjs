@@ -34,6 +34,9 @@ export const DEFAULTS = {
   // Commands that run only in ci on the PR (a slow UI suite, say). A slice's checkpoint and a plan
   // step's `Verify:` may not run one whole; ci runs it once, after Review, and a failure goes back to Implement.
   prOnlyChecks: [],
+  // #26: how many times Review may send a story back to Implement before the owner is asked. Fewer
+  // rounds are used when a round makes no progress; 1 is the single fix round there was before.
+  reviewRounds: 3,
 };
 
 /** The smallest gap allowed between the job limit and the Claude limit (checks plus screenshots). */
@@ -41,6 +44,9 @@ export const JOB_HEADROOM_MINUTES = 25;
 /** #34: the range `limits.maxTurns` may take. */
 export const MIN_TURNS = 20;
 export const MAX_TURNS = 500;
+
+/** #26: the range `reviewRounds` may take. */
+export const MAX_REVIEW_ROUNDS = 10;
 
 /** A file from the project's default branch (falls back to the working tree outside a repo). */
 export function readProjectFile(path, { branch = process.env.DEFAULT_BRANCH || "main", cwd = process.cwd() } = {}) {
@@ -107,6 +113,9 @@ export function validateConfig(obj) {
       const gates = Object.values({ ...DEFAULTS.gates, ...(obj.gates && typeof obj.gates === "object" ? obj.gates : {}) });
       for (const c of obj.prOnlyChecks) if (gates.includes(c.trim())) errors.push(`prOnlyChecks: \`${c.trim()}\` is also one of the gates; take it out of one of them`);
     }
+  }
+  if ("reviewRounds" in obj && (!Number.isInteger(obj.reviewRounds) || obj.reviewRounds < 1 || obj.reviewRounds > MAX_REVIEW_ROUNDS)) {
+    errors.push(`reviewRounds must be a whole number of fix rounds from 1 to ${MAX_REVIEW_ROUNDS}`);
   }
   return errors;
 }

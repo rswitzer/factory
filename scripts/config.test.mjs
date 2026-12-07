@@ -31,3 +31,15 @@ test("matchGlob: ** spans folders, * doesn't", () => {
   assert.equal(matchGlob("src/*.ts", "src/a/b.ts"), false);
   assert.equal(matchGlob("**/*.css", "src/styles/tokens.css"), true);
 });
+
+test("config: reviewRounds is 3 when the key is missing, and a whole number from 1 to 10 when set (#26)", () => {
+  assert.equal(loadConfig({ text: null }).reviewRounds, 3);
+  assert.equal(loadConfig({ text: "{}" }).reviewRounds, 3);
+  assert.equal(loadConfig({ text: JSON.stringify({ pagesGlob: "app/**" }) }).reviewRounds, 3);
+  assert.equal(loadConfig({ text: JSON.stringify({ reviewRounds: 1 }) }).reviewRounds, 1);
+  assert.equal(loadConfig({ text: JSON.stringify({ reviewRounds: 10 }) }).reviewRounds, 10);
+  for (const bad of [0, 11, -1, 2.5, "3", null, true]) {
+    assert.deepEqual(validateConfig({ reviewRounds: bad }), ["reviewRounds must be a whole number of fix rounds from 1 to 10"], JSON.stringify(bad));
+  }
+  assert.throws(() => loadConfig({ text: JSON.stringify({ reviewRounds: 0 }) }), /reviewRounds must be a whole number/);
+});

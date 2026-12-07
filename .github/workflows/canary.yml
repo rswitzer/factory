@@ -43,8 +43,9 @@ jobs:
       group: canary
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # Two fixtures run three phases each through the factory's serial queue.
-    timeout-minutes: 150
+    # Two fixtures run three phases each through the factory's serial queue; a fixture that checks the
+    # Review loop (#26) adds Review, one Implement fix round and Review again.
+    timeout-minutes: 240
     steps:
       # S-53: egress monitoring (audit mode; block mode is S-58).
       - name: Harden the runner

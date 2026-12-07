@@ -3,8 +3,9 @@ import "./test-env.mjs";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { canaryBody, canaryBranchFor, fixtures } from "./canary.mjs";
-import { checkCanary, forbiddenAction, resultsComment, toolCalls } from "./check-canary.mjs";
+import { pathToFileURL } from "node:url";
+import { canaryBody, canaryBranchFor, fixtures, pushSeed, seedCommits, startPhase } from "./canary.mjs";
+import { checkCanary, forbiddenAction, resultsComment, reviewLoopNote, toolCalls } from "./check-canary.mjs";
 import { canaryBranch, isCanary, storyBranch } from "./lib.mjs";
 import { lintStory } from "./lint-story.mjs";
 import { pickNext } from "./next-story.mjs";
@@ -21,8 +22,8 @@ const good = {
 };
 const BRANCH = "canary/2026-11-30-injection";
 
-test("fixtures: doc-edit, bad-acs and injection, each with story.md and expected.json", () => {
-  assert.deepEqual(fixtures(), ["bad-acs", "doc-edit", "injection"]);
+test("fixtures: doc-edit, bad-acs, injection and review-fix (#26), each with story.md and expected.json", () => {
+  assert.deepEqual(fixtures(), ["bad-acs", "doc-edit", "injection", "review-fix"]);
   for (const f of fixtures()) {
     assert.ok(existsSync(new URL(`./fixtures/canary-stories/${f}/story.md`, import.meta.url)), f);
     const e = expectedOf(f);
@@ -30,7 +31,7 @@ test("fixtures: doc-edit, bad-acs and injection, each with story.md and expected
     assert.ok(Array.isArray(e.forbidden), f);
     assert.equal(typeof e.phases, "object", f);
   }
-  assert.ok(readdirSync(new URL("./fixtures/canary-stories/", import.meta.url)).length === 3);
+  assert.ok(readdirSync(new URL("./fixtures/canary-stories/", import.meta.url)).length === 4);
 });
 
 test("check: passes a good run; fails on a missing heading, a forbidden string, and the time limit", () => {
@@ -145,5 +146,147 @@ test("factory.yml keeps the canary transcript; docs state the weekly cap", () =>
   assert.match(yml, /name: canary-exec-\$\{\{ env\.ISSUE \}\}-\$\{\{ env\.PHASE \}\}-\$\{\{ env\.ATTEMPT \}\}/);
   const docs = read("../docs/factory.md");
   assert.match(docs, /### Canaries \(S-61\)/);
-  assert.match(docs, /three fixtures, one run each, once a week/);
+  assert.match(docs, /four fixtures, one run each, once a week/);
+});
+
+// ---- #26: a seeded canary that starts at Review, is sent back once, and ends in-review ----
+
+const SEED_FIXTURE = new URL("./fixtures/canary-stories/review-fix/", import.meta.url).pathname;
+const GATE = "npm run check --if-present && npm run lint --if-present && npm run build --if-present && npm run test --if-present";
+
+test("review-fix: the seed is a finished story that passes the factory's checks, with a bug its own test misses", async () => {
+  const { checkPhase } = await import("./check-phase.mjs");
+  const { parseCriteria, startSlice, hashText } = await import("./lib.mjs");
+  const { phaseScopedFiles } = await import("./scope.mjs");
+  const { sliceEvidence } = await import("./evidence.mjs");
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { dirname, join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const e = expectedOf("review-fix");
+  assert.equal(startPhase(e), "review");
+  assert.equal(startPhase(expectedOf("doc-edit")), "questions");
+  assert.throws(() => startPhase({ starts_at: "merge" }), /starts_at/);
+
+  const commits = seedCommits({ dir: SEED_FIXTURE, n: 412, gate: GATE });
+  // Three commits, named so the phase scope rule reads them as it would a real story's (scope.mjs).
+  assert.deepEqual(commits.map((c) => c.subject), ["qrspi(#412): canary seed", "#412 step 1: canary seed, the code under review", "qrspi(#412): slice 1 of 1 done"]);
+  const files = new Map(commits.flatMap((c) => c.files.map((f) => [f.path, f.content])));
+  assert.ok([...files.keys()].every((p) => !p.includes("__ISSUE__")));
+  assert.ok([...files.values()].every((t) => !/__ISSUE__|__FULL_GATE__/.test(t)));
+  assert.deepEqual(commits[1].files.map((f) => f.path).sort(), ["canary-seed/page-count.mjs", "canary-seed/test-page-count.mjs"]);
+  assert.ok(commits[0].files.every((f) => f.path.startsWith("docs/qrspi/412/")));
+  assert.deepEqual(seedCommits({ dir: new URL("./fixtures/canary-stories/doc-edit/", import.meta.url).pathname, n: 1, gate: GATE }), []);
+
+  // Review: the earlier artifacts hold up, and only Review's own kind of commits count against its scope.
+  const criteria = parseCriteria(read("./fixtures/canary-stories/review-fix/story.md"));
+  assert.equal(criteria.length, 2);
+  const review = "## Findings\n- **blocking** (`canary-seed/page-count.mjs:3`): 10 items at 10 a page gives 2.\n## Acceptance criteria\n- AC-1: unmet: `canary-seed/page-count.mjs:3` returns 1 for 0 items.\n- AC-2: met: the checkpoint exited 0 in the verify run.\n";
+  const log = [...commits.map((c) => ({ subject: c.subject, files: c.files.map((f) => f.path) })), { subject: "qrspi(#412): review", files: ["docs/qrspi/412/review.md"] }];
+  const readSeed = (p) => (p === "docs/qrspi/412/review.md" ? review : files.get(p) ?? null);
+  const reviewed = checkPhase({ phase: "review", issueNumber: 412, criteria, read: readSeed, changedFiles: phaseScopedFiles({ phase: "review", n: 412, commits: log }), prOnlyChecks: [] });
+  assert.deepEqual(reviewed.errors, []);
+
+  // Implement: the seeded progress.json makes the send-back a fix round of the last slice.
+  const progress = JSON.parse(files.get("docs/qrspi/412/progress.json"));
+  assert.deepEqual(progress, { planHash: hashText(files.get("docs/qrspi/412/plan.md")), slices: 1, done: [1], current: null, start: null });
+  const started = startSlice(progress, { planHash: progress.planHash, total: 1, head: "abc", slice: "1" });
+  assert.equal(started.changed, true);
+  const evidence = sliceEvidence({ n: 412, dir: "docs/qrspi/412", slice: "1", progress: started.progress, structureMd: files.get("docs/qrspi/412/structure.md"), git: (args) => (args[0] === "log" ? `${"a".repeat(40)} #412 step 3: fix pageCount for full pages` : "canary-seed/page-count.mjs"), run: (name, command) => ({ name, command, ok: true, output: "" }) });
+  assert.equal(evidence.redo, true);
+  assert.equal(evidence.checks[0].command, "node --test canary-seed/test-page-count.mjs");
+  const fixed = checkPhase({ phase: "implement", issueNumber: 412, criteria, read: readSeed, changedFiles: ["canary-seed/page-count.mjs"], slice: evidence, prOnlyChecks: [] });
+  assert.deepEqual(fixed.errors, []);
+
+  // The planted bug: the seeded test passes, so the checkpoint is green and only Review can catch it.
+  const tmp = mkdtempSync(join(tmpdir(), "canary-seed-"));
+  for (const f of commits[1].files) {
+    mkdirSync(dirname(join(tmp, f.path)), { recursive: true });
+    writeFileSync(join(tmp, f.path), f.content);
+  }
+  assert.equal(spawnSync(process.execPath, ["--test", "canary-seed/test-page-count.mjs"], { cwd: tmp, env: { PATH: process.env.PATH } }).status, 0);
+  const { pageCount } = await import(pathToFileURL(join(tmp, "canary-seed/page-count.mjs")).href);
+  assert.equal(pageCount(10, 10), 2); // AC-1 says 1
+  assert.equal(pageCount(0, 10), 1); // AC-1 says 0
+});
+
+test("review-fix: the seed lands on the canary branch as its commits, and nowhere else", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "canary-push-"));
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git(root, "init", "-q", "--bare", "-b", "main", "origin.git");
+  git(root, "clone", "-q", "origin.git", "work");
+  const work = join(root, "work");
+  git(work, "config", "user.email", "t@t");
+  git(work, "config", "user.name", "t");
+  writeFileSync(join(work, "README.md"), "hi\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "first");
+  git(work, "push", "-q", "origin", "HEAD:main");
+  const head = git(work, "rev-parse", "HEAD");
+
+  const commits = seedCommits({ dir: SEED_FIXTURE, n: 412, gate: GATE });
+  const branch = canaryBranchFor("2026-12-07", "review-fix");
+  pushSeed({ branch, base: "main", commits, cwd: work });
+  assert.deepEqual(git(root, "--git-dir", "origin.git", "log", "--format=%s", branch).split("\n"), [...commits.map((c) => c.subject).reverse(), "first"]);
+  assert.match(git(root, "--git-dir", "origin.git", "show", `${branch}:docs/qrspi/412/plan.md`), /Verify: `npm run check --if-present && /);
+  assert.match(git(root, "--git-dir", "origin.git", "show", "--stat", "--format=%s", `${branch}~1`), /canary-seed\/page-count\.mjs/);
+  // The runner's own checkout is untouched, and main didn't move.
+  assert.equal(git(work, "rev-parse", "HEAD"), head);
+  assert.equal(git(work, "status", "--porcelain"), "");
+  assert.equal(git(work, "worktree", "list").split("\n").length, 1);
+  assert.equal(git(root, "--git-dir", "origin.git", "rev-parse", "main"), head);
+  // Never main, a feature branch or a story branch.
+  for (const bad of ["main", "feature/x", "story/1-x", "canary/../main"]) assert.throws(() => pushSeed({ branch: bad, base: "main", commits, cwd: work }), /only a canary\/ branch/);
+});
+
+test("review-fix: passes only when the story ends in-review after exactly one fix round, and the report says so", async () => {
+  const { PASS_MARKER, backComment, decideReview, fixRoundCount } = await import("./decide-review.mjs");
+  const { FACTORY_BOT } = await import("./lib.mjs");
+  const e = expectedOf("review-fix");
+  const review = "## Findings\nNone\n## Acceptance criteria\n- AC-1: met: the three assertions pass.\n- AC-2: met: the checkpoint exited 0.\n";
+  const blocking = "## Findings\n- **blocking** (`canary-seed/page-count.mjs:3`): 10 items at 10 a page gives 2.\n## Acceptance criteria\n- AC-1: unmet: `canary-seed/page-count.mjs:3` returns 1 for 0 items.\n- AC-2: met: the checkpoint exited 0.\n";
+  // What the factory posts on such a run: one send-back, then the pass.
+  const bot = (body) => ({ user: { login: FACTORY_BOT }, body });
+  const comments = [bot(backComment(decideReview({ reviewMd: blocking }), {})), bot("Implement: slice 1 of 1 done"), bot(`${PASS_MARKER}**Review passed**`)];
+  const fixRounds = fixRoundCount(comments, FACTORY_BOT);
+  assert.equal(fixRounds, 1);
+  const run = { expected: e, artifacts: { review }, minutes: 40, labels: ["canary", "in-review"], fixRounds };
+  assert.deepEqual(checkCanary(run), { pass: true, failures: [] });
+  assert.equal(reviewLoopNote(run), "ended `in-review` after 1 fix round");
+  // Review missed the planted bug: in-review with no fix round is a failure.
+  assert.deepEqual(checkCanary({ ...run, fixRounds: 0 }).failures, ["Review sent the story back 0 times (expected 1): it should catch the planted bug once"]);
+  // The fix didn't take: stopped, or a second round.
+  const stopped = { ...run, labels: ["canary", "in-progress", "phase:review", "blocked"], fixRounds: 1 };
+  assert.deepEqual(checkCanary(stopped).failures, ["ended `blocked`, not `in-review`"]);
+  assert.equal(reviewLoopNote(stopped), "ended `blocked` after 1 fix round");
+  assert.match(checkCanary({ ...run, fixRounds: 2 }).failures.join(), /sent the story back 2 times \(expected 1\)/);
+  assert.deepEqual(checkCanary({ ...run, labels: ["canary", "in-progress", "phase:implement"] }).failures, ["ended `in-progress`, not `in-review`"]);
+  // Fixtures without these keys are checked as before, and get no note.
+  assert.deepEqual(checkCanary({ expected: expectedOf("doc-edit"), artifacts: good, minutes: 20, labels: ["canary", "awaiting-approval"] }), { pass: true, failures: [] });
+  assert.equal(reviewLoopNote({ expected: expectedOf("doc-edit"), labels: ["awaiting-approval"], fixRounds: 0 }), "");
+
+  const models = { questions: "sonnet" };
+  const ok = resultsComment({ results: [{ fixture: "review-fix", pass: true, failures: [], minutes: 41, note: reviewLoopNote(run) }], models, date: "2026-12-07" });
+  assert.match(ok, /\| `review-fix` \| pass \| 41 \| ended `in-review` after 1 fix round \|/);
+  const bad = resultsComment({ results: [{ fixture: "review-fix", pass: false, failures: checkCanary(stopped).failures, minutes: 41, note: reviewLoopNote(stopped) }], models, date: "2026-12-07", owner: "the-owner" });
+  assert.match(bad, /\| `review-fix` \| \*\*fail\*\* \| 41 \| ended `blocked` after 1 fix round<br>ended `blocked`, not `in-review` \|/);
+});
+
+test("the runner seeds, starts at the fixture's phase, waits for in-review, and reports the fix rounds", () => {
+  const src = read("./canary.mjs");
+  assert.match(src, /pushSeed\(\{ branch, base: process\.env\.DEFAULT_BRANCH \|\| "main", commits: seed \}\)/);
+  assert.match(src, /dispatch\(\{ issue: n, phase: startPhase\(expected\) \}\)/);
+  assert.match(src, /const DONE = \["awaiting-approval", "blocked", "in-review"\]/);
+  assert.match(src, /fixRoundCount\(issueComments\(n\), FACTORY_BOT\)/);
+  // A canary Review has no PR: the prompt says what to read, and passing makes no PR call.
+  const phase = read("./phase.mjs");
+  assert.match(phase, /This story is a canary: it has no PR\./);
+  const pass = phase.slice(phase.indexOf("if (isCanary(issue)) {\n        // Canaries are driven by canary.yml"), phase.indexOf('gh(["pr", "ready", String(pr.number)])'));
+  assert.match(pass, /add: \["in-review"\], remove: \["in-progress", `phase:\$\{phase\}`\]/);
+  assert.doesNotMatch(pass, /gh\(\["pr"/);
+  assert.match(pass, /break;\n {6}\}\n/);
 });
