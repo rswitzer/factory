@@ -4,12 +4,13 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
 
 ## What's here
 - `.github/workflows/factory.yml`, `reconcile.yml`, `canary.yml`: reusable workflows (`on: workflow_call`).
-- `scripts/`: the router, picker, phase runner and checks (`npm test` runs `node --test "scripts/**/*.test.mjs" "hooks/*.test.mjs"`); `scripts/models.json` picks each phase's model.
+- `scripts/`: the router, picker, phase runner and checks (`npm test` runs `node --test "scripts/**/*.test.mjs" "hooks/*.test.mjs"`; `npm run lint` runs ESLint); `scripts/models.json` picks each phase's model.
 - `phases/`: the seven phase prompts (the six QRSPI phases and Review).
 - `evals/lint/`: the labeled criteria the story linter's model is tested against.
 - `hooks/`: the factory's Claude Code hooks (`hooks.json`): the PreToolUse guard, format and lint plus project rules after edits, and the Stop check. Every factory run loads them.
 - `commands/` and `.claude-plugin/`: the Claude Code plugin (`/factory-init` and the hooks).
 - `templates/`: files a project copies (the issue templates).
+- `CLAUDE.md`: the standards for working on the factory itself (code, tests, workflows, docs, releases).
 - `egress-allowlist.json`: the hosts block mode will allow (`docs/hooks.md`).
 - `docs/`: how the factory works (`factory.md`), the runbook, the security notes and the egress notes (`hooks.md`). They use the first project as the example.
 
@@ -73,7 +74,8 @@ The factory runs on one Node version, the one in its `.nvmrc` (Node 24). Its `ci
 The factory holds itself to this, and projects get the checks:
 - **Exact versions and a cooldown.** `.npmrc` has `save-exact=true` and `min-release-age=7`. `scripts/check-lockfile-age.mjs` fails when a dependency isn't an exact version, a locked package doesn't come from the npm registry, or a version is under 7 days old. The only bypass is a Dependabot PR the owner labeled `allow-fresh` (pass `PR_AUTHOR` and `PR_LABELS`).
 - **Pinned actions.** `scripts/check-pins.mjs` fails on any `uses:` that isn't a full commit SHA with a `# vX.Y.Z` comment, or a Docker image without an `@sha256` digest. Tools fetched in a step are checked against their published SHA-256 (see actionlint in `ci.yml`).
-- **Dependabot** (`.github/dependabot.yml`): weekly, `cooldown.default-days: 7`, minor and patch grouped. In a project, it also moves the factory pin forward.
+- **No runtime dependencies.** The scripts and hooks import only Node's built-ins, because they run from a bare checkout in a project's job. The linter is the only package, a dev dependency (`scripts/supply-chain.test.mjs`).
+- **Dependabot** (`.github/dependabot.yml`): npm and GitHub Actions, weekly, `cooldown.default-days: 7`, minor and patch grouped. In a project, it also moves the factory pin forward.
 - Projects run both checks from the pinned factory in their `ci`, the same way as the protected-paths check. Turn on Settings → Actions → "Require actions to be pinned to a full-length commit SHA".
 
 ## Versions

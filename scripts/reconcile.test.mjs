@@ -203,7 +203,7 @@ test("route: a story PR merged into a feature branch leaves the story alone", ()
 test("reconcile.yml: reusable, one at a time", () => {
   const yml = readFileSync(new URL("../.github/workflows/reconcile.yml", import.meta.url), "utf8");
   // The schedule, dispatch and after-each-factory-run triggers live in the project's caller.
-  assert.match(yml, /on:\n  workflow_call:/);
+  assert.match(yml, /on:\n {2}workflow_call:/);
   assert.match(yml, /concurrency:\n\s+group: reconcile/);
   assert.match(yml, /"\$FACTORY_NODE" "\$FACTORY_DIR\/scripts\/reconcile\.mjs"/);
   const factory = readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");

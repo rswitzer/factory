@@ -38,7 +38,7 @@ export function decideStop({ phase, n, criteria, git, run, read, state, now, sta
   const errors = [];
   const dirty = git(["status", "--porcelain"]).split("\n").filter(Boolean);
   if (dirty.length) errors.push(`uncommitted changes (commit them): ${dirty.map((l) => l.slice(3)).join(", ")}`);
-  let remote = "";
+  let remote;
   try {
     git(["fetch", "--quiet", "origin", branch]);
     remote = git(["rev-parse", `origin/${branch}`]);
@@ -50,7 +50,7 @@ export function decideStop({ phase, n, criteria, git, run, read, state, now, sta
   if (errors.length) return block(errors, sendBacks);
 
   const dir = `docs/qrspi/${n}`;
-  let progress = null;
+  let progress;
   try {
     progress = JSON.parse(read(`${dir}/progress.json`) || "null");
   } catch {

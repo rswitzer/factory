@@ -1,7 +1,17 @@
 # Supply chain (S-52f): keeps the action pins current, after a 7-day cooldown that matches
-# .npmrc's min-release-age. Add npm and docker entries here once the factory uses them.
+# .npmrc's min-release-age. npm covers the linter (dev dependencies only). Add a docker entry
+# here once the factory uses one.
 version: 2
 updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:

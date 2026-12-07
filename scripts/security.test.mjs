@@ -87,16 +87,16 @@ test("router: a collaborator's or a stranger's label or comment starts nothing a
 
 test("factory.yml: Research's agent token is contents-only and its step env has no GH_TOKEN", () => {
   const yml = readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");
-  const agent = /- name: Mint the agent's App token[\s\S]*?(?=\n      - |\n\n)/.exec(yml)?.[0] || "";
+  const agent = /- name: Mint the agent's App token[\s\S]*?(?=\n {6}- |\n\n)/.exec(yml)?.[0] || "";
   assert.match(agent, /permission-contents: write/);
   for (const p of ["actions", "issues", "pull-requests"]) assert.match(agent, new RegExp(`permission-${p}: \\$\\{\\{ env\\.PHASE != 'research' && 'write' \\|\\| '' \\}\\}`), p);
-  const claude = /- name: Claude works the phase[\s\S]*?(?=\n      - )/.exec(yml)?.[0] || "";
+  const claude = /- name: Claude works the phase[\s\S]*?(?=\n {6}- )/.exec(yml)?.[0] || "";
   // S-56: the workflows App's token only when prepare allowed workflows (Implement of an owner-labeled story).
   assert.match(claude, /github_token: \$\{\{ steps\.prep\.outputs\.allow_workflows == 'true' && steps\.wf-token\.outputs\.token \|\| steps\.agent-token\.outputs\.token \}\}/);
   assert.match(claude, /GH_TOKEN: \$\{\{ env\.PHASE != 'research' && steps\.agent-token\.outputs\.token \|\| '' \}\}/);
   assert.doesNotMatch(claude, /GITHUB_TOKEN:/);
   // The workflow's own GITHUB_TOKEN stays read-only.
-  assert.match(yml, /\npermissions:\n  contents: read\n/);
+  assert.match(yml, /\npermissions:\n {2}contents: read\n/);
   // Labels count only from the owner, in the workflow's `if` too.
   assert.match(yml, /github\.event_name == 'issues' && github\.event\.sender\.login == github\.repository_owner/);
 });

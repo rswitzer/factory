@@ -40,11 +40,11 @@ test("is-paused: `true` in any case pauses; anything else or unset runs; always 
 test("workflows: every job sets up the factory's Node, checks out the factory, runs the pause switch, and guards every later step", () => {
   for (const file of ["factory.yml", "reconcile.yml", "canary.yml"]) {
     const yml = readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
-    const jobs = yml.split("\njobs:\n")[1].split(/\n(?=  [a-z][\w-]*:\n)/);
+    const jobs = yml.split("\njobs:\n")[1].split(/\n(?= {2}[a-z][\w-]*:\n)/);
     assert.ok(jobs.length >= 1, file);
     for (const job of jobs) {
       const name = job.match(/^\s*([a-z][\w-]*):/)[1];
-      const all = job.split(/\n(?=      - )/).slice(1);
+      const all = job.split(/\n(?= {6}- )/).slice(1);
       // S-53: Harden-Runner (egress audit) comes first, with no secret and no condition.
       assert.match(all[0], /name: Harden the runner\n\s+uses: step-security\/harden-runner@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+egress-policy: audit/, `${file} ${name}: Harden-Runner first`);
       // The factory's Node comes next, before any step runs node, with no condition and no secret.
