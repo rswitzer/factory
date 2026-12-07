@@ -110,7 +110,7 @@ function failuresFromRun(runId) {
   for (const job of jobs) {
     if (job.conclusion === "skipped") continue;
     const failedSteps = (job.steps || []).filter((s) => s.conclusion === "failure").map((s) => s.name);
-    let log = "";
+    let log;
     try {
       log = gh(["api", `repos/{owner}/{repo}/actions/jobs/${job.id}/logs`]);
     } catch {

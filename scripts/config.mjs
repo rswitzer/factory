@@ -99,7 +99,7 @@ export function loadConfig(opts = {}) {
   try {
     obj = JSON.parse(text);
   } catch (e) {
-    throw new Error(`${CONFIG_PATH} is not valid JSON: ${e.message}`);
+    throw new Error(`${CONFIG_PATH} is not valid JSON: ${e.message}`, { cause: e });
   }
   const errors = validateConfig(obj);
   if (errors.length) throw new Error(`${CONFIG_PATH} is invalid: ${errors.join("; ")}`);
@@ -122,6 +122,7 @@ export function matchGlob(glob, path) {
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*\*\/?/g, "\u0000")
     .replace(/\*/g, "[^/]*")
+    // eslint-disable-next-line no-control-regex -- \u0000 is a placeholder that cannot appear in a path
     .replace(/\u0000/g, ".*");
   return new RegExp(`^${re}$`).test(path);
 }

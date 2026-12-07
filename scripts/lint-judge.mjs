@@ -95,7 +95,7 @@ export function parseVerdicts(text, ids) {
   try {
     data = extractJson(text);
   } catch (e) {
-    throw new Error(`output is not valid JSON (${e.message})`);
+    throw new Error(`output is not valid JSON (${e.message})`, { cause: e });
   }
   if (!Array.isArray(data)) throw new Error("output is not a JSON array");
   const byId = new Map();

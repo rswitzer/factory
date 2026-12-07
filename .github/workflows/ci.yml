@@ -34,6 +34,12 @@ jobs:
           node-version-file: .nvmrc
       - name: Unit tests
         run: node --test "scripts/**/*.test.mjs" "hooks/*.test.mjs"
+      # The linter is the factory's only dependency, and a dev one: the scripts themselves run from a
+      # bare checkout in a project's job, with no npm install (supply-chain.test.mjs).
+      - name: Install the linter
+        run: npm ci --no-audit --no-fund
+      - name: Lint
+        run: npm run lint
       # #25: the lint evals call the model, so they run only when the lint prompt, the judge, the labeled
       # cases or the `lint` model changed (a PR's base and head, a push's before and after, or always by hand).
       - name: Do the lint evals need to run?

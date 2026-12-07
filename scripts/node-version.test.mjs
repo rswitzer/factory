@@ -16,8 +16,8 @@ const NODE = read(".nvmrc").trim();
 const jobsOf = (yml) =>
   yml
     .split("\njobs:\n")[1]
-    .split(/\n(?=  [a-z][\w-]*:\n)/)
-    .map((job) => ({ name: job.match(/^\s*([a-z][\w-]*):/)[1], steps: job.split(/\n(?=      - )/).slice(1) }));
+    .split(/\n(?= {2}[a-z][\w-]*:\n)/)
+    .map((job) => ({ name: job.match(/^\s*([a-z][\w-]*):/)[1], steps: job.split(/\n(?= {6}- )/).slice(1) }));
 
 test(".nvmrc, package.json engines and every workflow's node-version name the same Node major", () => {
   assert.match(NODE, /^\d+$/, ".nvmrc holds a major version");

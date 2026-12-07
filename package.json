@@ -4,7 +4,15 @@
   "type": "module",
   "description": "QRSPI software factory: Claude Code in GitHub Actions, called by projects as a reusable workflow.",
   "scripts": {
-    "test": "node --test \"scripts/**/*.test.mjs\" \"hooks/*.test.mjs\""
+    "test": "node --test \"scripts/**/*.test.mjs\" \"hooks/*.test.mjs\"",
+    "lint": "eslint ."
   },
-  "engines": { "node": ">=24" }
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "globals": "17.14.0"
+  }
 }

@@ -43,7 +43,7 @@ if (pr.isDraft) throw new Error(`PR #${pr.number} is still a draft; Implement ha
 // Re-run Implement's acceptance-criteria check on the exact commit that would merge.
 const criteria = parseCriteria(issue.body);
 const implPath = `docs/qrspi/${n}/implementation.md`;
-let impl = null;
+let impl;
 try {
   impl = gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/{owner}/{repo}/contents/${implPath}?ref=${pr.headRefOid}`]);
 } catch {

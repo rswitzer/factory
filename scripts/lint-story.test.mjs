@@ -55,7 +55,7 @@ test("linter: a vague verdict fails the lint and the report puts the reason and 
   const { problems, error } = await lintAI(fixture("fail-vague.md"), ["AC-3"]);
   assert.equal(error, "");
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /^AC-3 is \[auto\] but too vague to prove: "`\/tags\/` matches the mockup"\n  - reason: .*has no measurement\n  - suggestion: name a command or a number$/);
+  assert.match(problems[0], /^AC-3 is \[auto\] but too vague to prove: "`\/tags\/` matches the mockup"\n {2}- reason: .*has no measurement\n {2}- suggestion: name a command or a number$/);
   const ok = await lintAI(fixture("fail-vague.md"), []);
   assert.deepEqual(ok.problems, []);
   // The six fixtures that fail for fixed reasons give the same problems as before, whatever the model says.
@@ -215,7 +215,7 @@ test("node scripts/lint-story.mjs <body-file> runs standalone: exits 0 for a goo
   // The model's verdict is printed under the criterion's id.
   const vague = runIn(dirVague, "fail-vague.md");
   assert.equal(vague.code, 1);
-  assert.match(vague.out, /- AC-3 is \[auto\] but too vague to prove[^\n]*\n  - reason: nothing to measure\n  - suggestion: name a command or a number/);
+  assert.match(vague.out, /- AC-3 is \[auto\] but too vague to prove[^\n]*\n {2}- reason: nothing to measure\n {2}- suggestion: name a command or a number/);
   // The call the CLI made had no tools and wrapped the story text.
   const call = claudeCalls(dirVague)[0];
   assert.equal(call.args[call.args.indexOf("--tools") + 1], "");
