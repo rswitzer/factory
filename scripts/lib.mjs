@@ -374,8 +374,79 @@ export function comment(n, body) {
   gh(["issue", "comment", String(n), "--body", body]);
 }
 
-/** Start a factory run. With no issue, the run picks the next story. `slice` is for Implement only. */
-export function dispatch({ issue = "", phase = "", attempt = 1, notes = "", slice = "", model = "" } = {}) {
+// ---- The dispatch record (#37) ----
+// A run's inputs can't be read back from GitHub, and a run can be cancelled before any job starts.
+// So each dispatch for a story is also written to one comment on the story, edited in place. The
+// watchdog (reconcile.mjs) reads it to start exactly that dispatch again.
+
+export const DISPATCH_MARKER = "<!-- factory-dispatch -->";
+const DISPATCH_DATA = /<!-- factory-dispatch-data:([A-Za-z0-9+/=]*) -->/;
+
+export function renderDispatchRecord(record) {
+  const what = `\`${record.phase}\`${record.slice ? ` slice ${record.slice}` : ""}${Number(record.attempt) > 1 ? ` (attempt ${record.attempt})` : ""}`;
+  return [
+    DISPATCH_MARKER,
+    `Last phase start: ${what} at ${record.at}. The watchdog uses this to start the phase again if GitHub cancels its run before it begins.`,
+    `<!-- factory-dispatch-data:${Buffer.from(JSON.stringify(record)).toString("base64")} -->`,
+  ].join("\n");
+}
+
+/** The record in a comment body, or null. */
+export function parseDispatchRecord(body = "") {
+  if (!body.startsWith(DISPATCH_MARKER)) return null;
+  const m = DISPATCH_DATA.exec(body);
+  if (!m) return null;
+  try {
+    const r = JSON.parse(Buffer.from(m[1], "base64").toString("utf8"));
+    return r && typeof r.phase === "string" && r.phase && !Number.isNaN(Date.parse(r.at)) ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every comment on an issue, from the REST API (so `user.login` is the bot's full login). */
+export function issueComments(n, api = ghJson) {
+  const all = [];
+  for (let page = 1; page <= 10; page++) {
+    const batch = api(["api", `repos/{owner}/{repo}/issues/${n}/comments?per_page=100&page=${page}`]) || [];
+    all.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return all;
+}
+
+/**
+ * The story's dispatch record ({ id, record }), or null. Only a comment the factory App wrote counts:
+ * the record's notes go into a phase prompt, and anyone can comment on a public repo's issue.
+ */
+export function findDispatchRecord(comments, bot = FACTORY_BOT) {
+  if (!bot) return null;
+  for (const c of [...(comments || [])].reverse()) {
+    if ((c.user?.login || "").toLowerCase() !== bot.toLowerCase()) continue;
+    const record = parseDispatchRecord(c.body || "");
+    if (record) return { id: c.id, record };
+  }
+  return null;
+}
+
+/** Write the record before the run is started. A failure here must not stop the dispatch. */
+export function recordDispatch(n, record, { api = ghJson, run = gh, bot = FACTORY_BOT } = {}) {
+  try {
+    const existing = findDispatchRecord(issueComments(n, api), bot);
+    const body = renderDispatchRecord(record);
+    if (existing) run(["api", "-X", "PATCH", `repos/{owner}/{repo}/issues/comments/${existing.id}`, "-f", `body=${body}`]);
+    else run(["api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/comments`, "-f", `body=${body}`]);
+  } catch (e) {
+    console.log(`dispatch record for #${n} not written: ${e.message}`);
+  }
+}
+
+/**
+ * Start a factory run. With no issue, the run picks the next story. `slice` is for Implement only.
+ * `replayed`: the watchdog is starting a dropped dispatch again (#37); kept in the record, not sent to the run.
+ */
+export function dispatch({ issue = "", phase = "", attempt = 1, notes = "", slice = "", model = "", replayed = false } = {}) {
+  if (issue && phase) recordDispatch(issue, { phase, attempt, notes, slice, model, at: new Date().toISOString(), ...(replayed ? { replayed: true } : {}) });
   gh([
     "workflow", "run", "factory.yml",
     "--ref", process.env.DEFAULT_BRANCH || "main",

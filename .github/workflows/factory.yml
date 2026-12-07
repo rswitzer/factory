@@ -69,13 +69,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # S-46: one picker run at a time, so two events can't both pick the same story (it claims it first).
-    # #37: GitHub keeps only one waiting run per group and cancels the older one, so a run that is
-    # about one story (a phase dispatch, or the owner's /approve or /revise) waits in that story's own
-    # group. Label events on other issues can't cancel it there, and it never picks a story.
+    # #37: GitHub keeps only one waiting run per group and cancels the older one, so a phase dispatch
+    # (it names its issue and phase) waits in that story's own group. Label events on other issues can't cancel
+    # it there, and it never picks a story. Comments stay with the labels: /approve and an `autopilot`
+    # label can both move the same story past a gate, so they must take turns.
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.issue && format('factory-route-{0}', github.event.inputs.issue))
-        || (github.event_name == 'issue_comment' && format('factory-route-{0}', github.event.issue.number))
+        ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.issue && github.event.inputs.phase && format('factory-route-{0}', github.event.inputs.issue))
         || 'factory-route' }}
       cancel-in-progress: false
     outputs:

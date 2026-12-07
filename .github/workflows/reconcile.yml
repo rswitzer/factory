@@ -88,5 +88,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           FACTORY_PAUSED: ${{ inputs.paused }}
+          # #37: a dispatch record counts only when the factory App wrote it.
+          FACTORY_BOT: ${{ inputs.bot_login }}
         run: |
           "$FACTORY_NODE" "$FACTORY_DIR/scripts/reconcile.mjs"

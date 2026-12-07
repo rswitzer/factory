@@ -35,10 +35,6 @@ test("a phase dispatch waits in its own story's group, so events on other issues
   assert.equal(groupFor({ event_name: "workflow_dispatch", event: { inputs: { issue: "189", phase: "plan" } } }), "factory-route-189");
 });
 
-test("the owner's /approve or /revise waits in the group of the issue it is on", () => {
-  assert.equal(groupFor({ event_name: "issue_comment", event: { issue: { number: 188 }, comment: { body: "/approve" } } }), "factory-route-188");
-});
-
 test("every run that can pick a story still shares one group, so two can't pick at once", () => {
   // Labels, a merged PR and a dispatch with no issue all reach the picker (scripts/route.mjs).
   assert.equal(groupFor({ event_name: "issues", event: { issue: { number: 191 }, label: { name: "ready" } } }), "factory-route");
@@ -46,13 +42,15 @@ test("every run that can pick a story still shares one group, so two can't pick 
   assert.equal(groupFor({ event_name: "pull_request", event: { pull_request: { number: 200, merged: true } } }), "factory-route");
   assert.equal(groupFor({ event_name: "workflow_dispatch", event: { inputs: { issue: "", phase: "" } } }), "factory-route");
   assert.equal(groupFor({ event_name: "workflow_dispatch", event: {} }), "factory-route");
+  // An issue with no phase falls through to the picker in route.mjs.
+  assert.equal(groupFor({ event_name: "workflow_dispatch", event: { inputs: { issue: "188", phase: "" } } }), "factory-route");
+  // /approve and an `autopilot` label can both move one story past a gate, so comments take turns with labels.
+  assert.equal(groupFor({ event_name: "issue_comment", event: { issue: { number: 188 }, comment: { body: "/approve" } } }), "factory-route");
 });
 
-test("the groups that leave the picker's lane never pick a story", () => {
-  // If route.mjs ever picks on a dispatch that names an issue, or on a comment, the lanes above stop being safe.
+test("a dispatch that names an issue and a phase never picks a story", () => {
+  // If route.mjs ever picks on such a dispatch, its own lane stops being safe.
   const src = readFileSync(new URL("./route.mjs", import.meta.url), "utf8");
-  const comment = src.slice(src.indexOf('} else if (name === "issue_comment") {'));
-  assert.ok(comment.length > 100 && !/\bpick\(/.test(comment), "the issue_comment branch calls the picker");
   assert.match(src, /else if \(i\.issue && i\.phase\) emit\(/);
   assert.match(src, /else pick\("dispatch without an issue"\);/);
 });
