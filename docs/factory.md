@@ -47,7 +47,7 @@ Its pushes to a story branch start `ci` on the PR (a draft PR waits for `ready_f
 | `needs-clarification` | Questions for the reviewer |
 | `awaiting-approval` | Design ready for review |
 | `in-review` | PR ready; with `in-progress`, the factory is waiting for `ci` on it; alone, it waits on the reviewer |
-| `blocked` | 3 failed attempts in one phase, a stall, a merge conflict or a blocking review; `/revise` to retry |
+| `blocked` | 3 failed attempts in one phase, a stall, a merge conflict, a blocking review or a second `ci` failure; `/revise` to retry (a stalled or failed wait for `ci` says what to do instead) |
 | `manual` | Touches `.github/` or settings; done in an interactive session, never by the factory |
 | `done` | Merged |
 | `do-not-merge` | (PR) story still in progress: review the notes, don't merge |
@@ -165,7 +165,7 @@ After Implement's last slice, a fresh run on the strongest model (`review` in `m
 ### The wait for ci
 Marking the PR ready starts its one `ci` run (drafts skip `ci`). A second job (`scripts/automerge.mjs`; phase `merge` for an autopilot story, `ci` for a guided one) waits up to 25 minutes for it. The story keeps `in-progress` during the wait, so no other story starts.
 - **`ci` passes:** an autopilot story merges into its feature branch. A guided story gets the comment "`ci` passed. Ready for review", the lock is released and the next story starts.
-- **`ci` fails, the first time:** the PR goes back to draft and Implement reruns the last slice with the failed steps and the end of the failed log as notes. Review runs again, then `ci`.
+- **`ci` fails, the first time:** the PR goes back to draft, its title gets `[WIP]` again, and Implement reruns the last slice with the failed steps and the end of the failed log as notes. Review runs again, then `ci`.
 - **`ci` fails again:** `blocked`, an **Action needed:** comment, and the issue assigned to the owner. The lock is released. For a guided story the next story starts.
 - **`ci` hasn't finished after 25 minutes:** a guided story goes to the reviewer with a note to check `ci` on the PR; an autopilot story doesn't merge and says how to try again.
 - **The project has no `ci.yml` workflow:** there is nothing to wait for. A guided story goes to the reviewer at once, with a note that nothing ran on the PR; an autopilot story doesn't merge.
@@ -204,7 +204,7 @@ Every story has one **log comment** (marker `<!-- factory-log -->`), edited in p
 Implement gets a separate factory run for each slice in `structure.md`, so context never builds up across a long story. `docs/qrspi/<n>/progress.json` tracks which slices are done; only the workflow writes it. Each run:
 1. `prepare` picks the next slice (or the `slice` input) and puts only that slice's plan steps in the prompt.
 2. Claude does those steps, one commit each (`#<n> step <k>: …`), adds a `### Slice k` entry to `implementation.md`, and pushes.
-3. `verify` checks a commit for every step, the `implementation.md` entry, and runs the slice's checkpoint from a clean `npm ci`. The last slice also runs the full gate (the config's four `gates`, in order).
+3. `verify` checks a commit for every step (in a fix round, at least one fix commit), the `implementation.md` entry, and runs the slice's checkpoint from a clean `npm ci`. The last slice also runs the full gate (the config's four `gates`, in order).
 4. `advance` marks the slice done, comments "Implement: slice k of N done", and starts the next slice. After the last one it starts Review, which ends with the usual finish: PR ready, or the autopilot merge.
 
 `verify` also writes what it ran to `docs/qrspi/<n>/verify.json` (#35): each command, its exit code, the test counts it can read from node --test, Vitest and Playwright output, the commit it checked and the run link. `advance` commits it with `progress.json`. Review gets that record in its prompt and counts a command that exited 0 as proof for the criteria the plan proves with it, as long as no file outside `docs/qrspi/<n>/` has changed since that commit; otherwise the record is treated as absent. So a suite too long to finish inside Claude's session (a large UI suite, left out of the Stop hook by `stopCheckpoint`) is still proved by the run after it. A suite listed in `prOnlyChecks` is in neither: `ci` on the PR proves it. Only the workflow writes `verify.json`.
@@ -235,5 +235,5 @@ Stories branch from `main` and merge back into it (an autopilot story uses its f
 ## When something goes wrong
 - **Auth failures:** the subscription token expired. Run `claude setup-token` and update the `CLAUDE_CODE_OAUTH_TOKEN` secret.
 - **Every factory run fails at "Mint the factory App token":** the `rswitzer-factory` App's key or ID is wrong, or the App was uninstalled. Check the `FACTORY_APP_ID` variable, the `FACTORY_APP_PRIVATE_KEY` secret (generate a new key in the App's settings if needed) and that the App is installed on this repo.
-- **A story is stuck `in-progress` with no run going:** look at the last factory run. Comment `/revise <notes>` to rerun the phase, or remove `in-progress` to release the lock.
+- **A story is stuck `in-progress` with no run going:** look at the last factory run. Comment `/revise <notes>` to rerun the phase, or remove `in-progress` to release the lock. If it also has `in-review`, the wait for ci died: run the factory workflow with the issue and phase `ci` (`merge` for an autopilot story).
 - **Usage limits:** factory runs share the owner's Claude plan limits (ADR-012).

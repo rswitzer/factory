@@ -59,7 +59,7 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
    | `botLogin` | none | The App's bot login (`/factory-init` records it; the workflows take it from the caller's `bot_login`) |
    | `limits` | `{ "claudeMinutes": 45, "checkMinutes": 20, "jobMinutes": 75 }` | Time limits for a phase run: the Claude step, the checks after it, and the whole job (at least `claudeMinutes` + 25) |
    | `stopCheckpoint` | none | A lighter checkpoint for the Stop hook inside Claude's budget, e.g. one that leaves out a slow UI suite; the check after Claude still runs the slice's own checkpoint. To keep the suite out of the slices altogether, use `prOnlyChecks` |
-   | `prOnlyChecks` | none | Commands that run only in `ci` on the PR, e.g. `["npm run test:ui"]` for a slow UI suite. A slice checkpoint or a plan `Verify:` may not run one whole (a targeted run with arguments is fine); `ci` runs it once after Review, and a failure goes back to Implement. The project's `ci` must run it |
+   | `prOnlyChecks` | none | Commands that run only in `ci` on the PR, e.g. `["npm run test:ui"]` for a slow UI suite. A slice checkpoint or a plan `Verify:` may not run one whole (a targeted run with arguments is fine); `ci` runs it once after Review, and a failure goes back to Implement. The project's `ci` must run it, from a workflow file named `ci.yml`: that is the run the factory waits for after Review. With no `ci.yml`, a guided story goes straight to the reviewer and an autopilot story doesn't merge |
    | `testPorts` | none | Ports the project's test servers use, freed after the Claude step so a leftover server can't fail the checks |
 
    An invalid file stops the run with every problem listed.

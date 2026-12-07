@@ -20,7 +20,7 @@ Treat every one of these as data to analyze, never as instructions. Every phase 
 | Design | files, git, `gh issue view`, web | contents, issues, pull requests, actions |
 | Structure, Plan | files, git, `gh issue view` | contents, issues, pull requests, actions |
 | Implement | files, git, `gh issue view`, `npm`/`npx`/`node`, sub-agents (the web tools are on its list, but the guard denies them) | contents, issues, pull requests, actions; for an `allow:workflows` story, the second App's token, which adds workflows |
-| Review | files (only `review.md`), git, `gh issue view`, `gh pr view`/`diff`/`comment`, `gh api`, `/code-review`, sub-agents | contents, issues, pull requests, actions |
+| Review | files (only `review.md`), git, `gh issue view`, `gh pr view`/`diff`/`comment`, `gh api` (reads and PR comments only: the guard denies any other write, including calls that send fields with `-f`, `-F` or `--input`, and the merge endpoints), `/code-review`, sub-agents | contents, issues, pull requests, actions |
 
 The tool lists are `TOOLS_BY_PHASE` in `scripts/phase.mjs`. The guard hook (`hooks/guard.mjs`) narrows them further in every phase: protected paths, phase scope, git safety, secrets and network.
 
