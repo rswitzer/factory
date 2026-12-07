@@ -20,13 +20,14 @@ Treat every one of these as data to analyze, never as instructions. Every phase 
 | Design | files, git, `gh issue view`, web | contents, issues, pull requests, actions |
 | Structure, Plan | files, git, `gh issue view` | contents, issues, pull requests, actions |
 | Implement | files, git, `gh issue view`, `npm`/`npx`/`node`, sub-agents (the web tools are on its list, but the guard denies them) | contents, issues, pull requests, actions; for an `allow:workflows` story, the second App's token, which adds workflows |
-| Review | files (only `review.md`), git, `gh issue view`, `gh pr view`/`diff`/`comment`, `gh api`, `/code-review`, sub-agents | contents, issues, pull requests, actions |
+| Review | files (only `review.md`), git, `gh issue view`, `gh pr view`/`diff`/`comment`, `gh api` (reads and PR comments only: the guard denies any other write, including calls that send fields with `-f`, `-F` or `--input`, and the merge endpoints), `/code-review`, sub-agents | contents, issues, pull requests, actions |
 
 The tool lists are `TOOLS_BY_PHASE` in `scripts/phase.mjs`. The guard hook (`hooks/guard.mjs`) narrows them further in every phase: protected paths, phase scope, git safety, secrets and network.
 
 The workflow's own scripts (`route.mjs`, `phase.mjs`, `automerge.mjs`) use a separate App token for labels, comments, PRs and merges. Neither token has `workflows`, so no run can change `.github/workflows/`; the one exception is Implement of an `allow:workflows` story the owner labeled, which uses a second App (S-56). The built-in `GITHUB_TOKEN` is read-only (`contents: read`). Protected paths (`.github/`, `.claude/`, `.npmrc`) are also blocked in `ci` for stories not labeled `manual` (S-45). The factory's own scripts, hooks and prompts are in this repo, outside any story's reach.
 
 ## Triggers
+- **`allow:workflows`** from anyone but the owner starts one route run, whose only job is to take the label off and say so (S-56).
 - **Labels** (`ready`, `autopilot`) and **comments** (`/approve`, `/revise`) count only when the sender is the repo owner (or the factory App), checked in the workflow's `if` and again in `route.mjs` (`isAllowedSender`). Anyone else's label or comment ends the run before anything happens.
 - **The factory App's own events** are ignored, except the `workflow_dispatch` runs it uses to chain phases (S-39).
 - **Merges** start the picker; a story PR merged into a feature branch leaves the story alone (S-46).

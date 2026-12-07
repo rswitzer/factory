@@ -22,6 +22,20 @@ const rel = (p, cwd) => {
   return r.startsWith("..") ? resolve(cwd, p) : r;
 };
 const isProtected = (path, env) => PROTECTED.some((re) => re.test(path)) || (env.FACTORY_DIR && resolve(path).startsWith(resolve(env.FACTORY_DIR)));
+/**
+ * Whether a `gh api` call writes. `gh api` sends POST as soon as a field or a body is given, so
+ * `-f`, `-F`, `--field`, `--raw-field` and `--input` count like `-X POST`, unless the call says GET
+ * or is a GraphQL query (reads go through POST there; a `mutation` is a write).
+ */
+export function ghApiWrites(cmd) {
+  const m = /\bgh\s+api\b([^;&|]*)/.exec(cmd);
+  if (!m) return false;
+  const args = m[1];
+  if (/(?:-X\s*|--method[=\s]+)(?:POST|PATCH|PUT|DELETE)\b/i.test(args)) return true;
+  if (/(?:-X\s*|--method[=\s]+)GET\b/i.test(args)) return false;
+  if (!/\s(?:-[fF]|--field|--raw-field|--input)(?:[\s=]|$)/.test(args)) return false;
+  return !/\sgraphql\b/.test(args) || /\bmutation\b/i.test(cmd);
+}
 const deps = (cmd) => cmd.match(/\bnpm\s+(?:i|install|add)\b([^;&|]*)/)?.[1] ?? null;
 
 /** Every rule's verdict for one tool call: { rule, reason } or null. */
@@ -61,10 +75,10 @@ export function check({ tool, input = {}, env = {}, cwd = process.cwd(), lockfil
         return { rule: "git-safety", reason: branch ? `push only the story branch: git push origin ${branch}.` : "pushing to main goes through a PR." };
       }
     }
-    if (/\bgh\s+pr\s+merge\b/.test(cmd) || /\bgh\s+api\b[^;&|]*\/merge\b/.test(cmd)) return { rule: "git-safety", reason: "merges are done by the workflow (or the owner), never by the agent." };
+    if (/\bgh\s+pr\s+merge\b/.test(cmd) || /\bgh\s+api\b[^;&|]*\/merges?\b/.test(cmd)) return { rule: "git-safety", reason: "merges are done by the workflow (or the owner), never by the agent." };
     // S-54: Review's bug pass comments on the PR (and only that).
     const reviewComment = phase === "review" && (/\bgh\s+pr\s+comment\b/.test(cmd) || /\bgh\s+api\b[^;&|]*\/pulls\/\d+\/(comments|reviews)\b/.test(cmd));
-    if (inPhase && !reviewComment && (/\bgh\s+(issue|pr)\s+(edit|comment|close|reopen|ready|review)\b/.test(cmd) || /\bgh\s+label\b/.test(cmd) || /\bgh\s+api\b[^;&|]*(-X\s*(POST|PATCH|PUT|DELETE)|--method\s+(POST|PATCH|PUT|DELETE))/.test(cmd))) {
+    if (inPhase && !reviewComment && (/\bgh\s+(issue|pr)\s+(edit|comment|close|reopen|ready|review)\b/.test(cmd) || /\bgh\s+label\b/.test(cmd) || ghApiWrites(cmd))) {
       return { rule: "git-safety", reason: "labels, comments and PR state are the workflow's job in factory runs." };
     }
     if (/\bgit\s+(rebase|reset\s+--hard|commit\s+--amend)\b/.test(cmd) && /\bpush\b/.test(cmd)) return { rule: "git-safety", reason: "rewriting pushed history isn't allowed." };

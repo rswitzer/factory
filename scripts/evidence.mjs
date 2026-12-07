@@ -65,5 +65,7 @@ export function sliceEvidence({ n, dir, slice, progress, structureMd, git, run, 
     );
     if (k === progress.slices) checks.push(run("full gate", fullGate(loadConfig())));
   }
-  return { k, total: progress.slices, commits, changed, checks };
+  // A slice that was already done is being rerun as a fix round (Review or ci sent the story back):
+  // its step commits are from the earlier run, before `progress.start`.
+  return { k, total: progress.slices, commits, changed, checks, redo: (progress.done || []).includes(k) };
 }

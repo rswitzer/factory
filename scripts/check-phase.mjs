@@ -73,6 +73,7 @@ const REF = { test: (l) => (REF_CACHE ??= refPattern(loadConfig().fileExtensions
 /**
  * `slice` (Implement only, ADR-015) checks one slice instead of the whole phase:
  *   { k, total, commits: subjects of the slice's commits, changed: files the slice changed,
+ *     redo: the slice was already done and this is a fix round,
  *     checks: [{ name, ok, output }] for the commands the workflow ran (checkpoint, full gate) }
  */
 export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, slice = null, allowWorkflows = process.env.ALLOW_WORKFLOWS === "1", prOnlyChecks = null }) {
@@ -317,16 +318,22 @@ export function unmetCriteria(implementationMd, criteria) {
 }
 
 export function checkSlice({ slice, issueNumber, dir, docs, errors }) {
-  const { k, total, commits = [], changed = [], checks = [] } = slice;
+  const { k, total, commits = [], changed = [], checks = [], redo = false } = slice;
   const s = planSlices(docs.plan).slices.find((x) => x.n === k);
   if (!s) {
     errors.push(`plan.md has no "### Slice ${k}"`);
     return;
   }
   const label = `slice ${k} of ${total}`;
-  for (const step of s.steps) {
-    const re = new RegExp(`^#${issueNumber} step ${step.n}:`);
-    if (!commits.some((c) => re.test(c))) errors.push(`${label}: no commit "#${issueNumber} step ${step.n}: …" for plan step ${step.n}`);
+  if (redo) {
+    // A fix round: the slice's steps were committed when it first ran, so only the fixes are new.
+    // Asking for every step again would fail the round or fill the branch with empty commits.
+    if (!commits.some((c) => new RegExp(`^#${issueNumber} step \\d+:`).test(c))) errors.push(`${label}: no fix commit "#${issueNumber} step <k>: fix …" in this fix round`);
+  } else {
+    for (const step of s.steps) {
+      const re = new RegExp(`^#${issueNumber} step ${step.n}:`);
+      if (!commits.some((c) => re.test(c))) errors.push(`${label}: no commit "#${issueNumber} step ${step.n}: …" for plan step ${step.n}`);
+    }
   }
   if (!new RegExp(`^###\\s+Slice\\s+${k}\\b`, "mi").test(docs.implement)) {
     errors.push(`${label}: ${dir}/implementation.md has no "### Slice ${k}" entry`);

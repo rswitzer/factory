@@ -18,6 +18,15 @@ test("prOnlyHits: the command with no arguments is a hit, also after !, env vars
   assert.deepEqual(prOnlyHits("npm run test:ui | tee out.log", UI), UI);
 });
 
+test("prOnlyHits: redirections and a bare `--` narrow nothing, so the run is still whole", () => {
+  assert.deepEqual(prOnlyHits("npm run test:ui 2>&1 | tail -40", UI), UI);
+  assert.deepEqual(prOnlyHits("npm run build && npm run test:ui > ui.log 2>&1", UI), UI);
+  assert.deepEqual(prOnlyHits("npm run test:ui 2>/dev/null", UI), UI);
+  assert.deepEqual(prOnlyHits("(npm run test:ui >>out.txt)", UI), UI);
+  assert.deepEqual(prOnlyHits("npm run test:ui --", UI), UI);
+  assert.deepEqual(prOnlyHits("npm run test:ui -- tests/ui/a.spec.ts 2>&1 | tail -40", UI), []);
+});
+
 test("prOnlyHits: a targeted run, another command, and an empty list are not hits", () => {
   assert.deepEqual(prOnlyHits("npm run check && npm run test:ui -- tests/ui/explorer.spec.ts", UI), []);
   assert.deepEqual(prOnlyHits("npm run test:ui -- tests/ui/explorer.spec.ts -g \"files view\"", UI), []);

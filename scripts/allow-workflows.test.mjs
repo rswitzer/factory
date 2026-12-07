@@ -100,3 +100,9 @@ test("AC-5: the second App token is minted only for allow:workflows Implement ru
   assert.match(phase, /setOutput\("allow_workflows", phase === "implement" && workflowsAllowed\(\)/);
   assert.match(phase, /labelGrantedByOwner\(events/);
 });
+
+test("AC-1: the route job runs for an allow:workflows label from someone else, so the router can remove it", () => {
+  const wf = readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");
+  const routeIf = wf.slice(wf.indexOf("  route:"), wf.indexOf("    runs-on:"));
+  assert.match(routeIf, /github\.event\.label\.name == 'allow:workflows' &&\s+github\.event\.sender\.login != github\.repository_owner/);
+});

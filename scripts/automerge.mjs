@@ -6,7 +6,8 @@
 //                  the story, start the next one. Guided: say "Ready for review" and release the lock.
 //   ci fails    -> the failed steps and the end of the log go back to Implement, once. A second
 //                  failure stops the story for the owner.
-//   no verdict  -> say so; guided stories go to the reviewer anyway.
+//   no verdict  -> say so; guided stories go to the reviewer anyway. A project with no ci.yml
+//                  gets that at once instead of a wait.
 // Autopilot refuses to merge when the PR head's implementation.md leaves an acceptance criterion unmet (S-31).
 // The story holds `in-progress` through the wait (phase.mjs keeps it), so nothing else starts in between.
 //   node "$FACTORY_DIR"/scripts/automerge.mjs <issue>
@@ -28,6 +29,8 @@ import {
   gh,
   ghJson,
   isAutopilot,
+  isMissingWorkflow,
+  labelNames,
   mergeComment,
   parseCriteria,
   storyBase,
@@ -76,6 +79,9 @@ async function main(n, { waitMinutes = Number(process.env.AUTOMERGE_WAIT_MINUTES
   if (pr.baseRefName !== base) throw new Error(`PR #${pr.number} targets ${pr.baseRefName}, not ${base}; refusing to ${auto ? "merge" : "go on"}`);
   if (pr.isDraft) throw new Error(`PR #${pr.number} is still a draft; Review has not passed`);
 
+  // The owner reran the wait after the watchdog (or a failed ci) stopped the story: it is running again.
+  if (labelNames(issue).includes("blocked")) editLabels(n, { remove: ["blocked"] });
+
   const criteria = parseCriteria(issue.body);
   if (auto) {
     // Re-run Implement's acceptance-criteria check on the exact commit that would merge.
@@ -99,11 +105,31 @@ async function main(n, { waitMinutes = Number(process.env.AUTOMERGE_WAIT_MINUTES
   let verdict;
   let runs;
   for (;;) {
-    runs = ghJson(["run", "list", "--workflow", "ci.yml", "--branch", branch, "--limit", "20", "--json", "databaseId,url,headSha,status,conclusion"]);
+    try {
+      runs = ghJson(["run", "list", "--workflow", "ci.yml", "--branch", branch, "--limit", "20", "--json", "databaseId,url,headSha,status,conclusion"]);
+    } catch (e) {
+      // A project with no ci.yml has nothing to wait for; crashing here would hold the lock until the watchdog.
+      if (!isMissingWorkflow(`${e.stderr || ""} ${e.message}`)) throw e;
+      verdict = "none";
+      console.log("this project has no ci.yml workflow; nothing to wait for");
+      break;
+    }
     verdict = ciVerdict(runs, pr.headRefOid);
     console.log(`ci on ${pr.headRefOid.slice(0, 7)}: ${verdict}`);
     if (verdict !== "pending" || Date.now() >= deadline) break;
     await sleep(POLL_SECONDS);
+  }
+
+  // The wait is long. If the owner merged or closed the PR meanwhile, the router's pull_request run
+  // finished the story (or the owner took it over): don't comment on it, relabel it or send it back.
+  if (getIssue(n).state !== "OPEN") {
+    console.log(`#${n} was closed during the wait; nothing to do`);
+    return;
+  }
+  if (ghJson(["pr", "view", String(pr.number), "--json", "state"])?.state !== "OPEN") {
+    if (auto) throw new Error(`PR #${pr.number} was merged or closed during the wait, but #${n} is still open`);
+    console.log(`PR #${pr.number} was merged or closed during the wait; nothing to do`);
+    return;
   }
 
   const priorFailures = verdict === "failure" ? (ghJson(["issue", "view", String(n), "--json", "comments"])?.comments || []).filter((c) => (c.body || "").includes(CI_MARKER)).length : 0;
@@ -137,6 +163,11 @@ async function main(n, { waitMinutes = Number(process.env.AUTOMERGE_WAIT_MINUTES
     const detail = failureDetail(runs, pr.headRefOid);
     // Back to a draft, so the fix's pushes start no ci run until Review passes again (S-39).
     gh(["pr", "ready", String(pr.number), "--undo"]);
+    try {
+      gh(["pr", "edit", String(pr.number), "--title", `[WIP] ${issue.title}`]); // in progress again, as before Review passed
+    } catch (e) {
+      console.log(`PR #${pr.number} title not changed: ${e.message}`);
+    }
     editLabels(n, { remove: ["in-review"] });
     const where = detail.runUrl ? `[\`ci\` failed](${detail.runUrl})` : "`ci` failed";
     const steps = detail.failedSteps.length ? `:\n${detail.failedSteps.map((s) => `- ${s}`).join("\n")}` : ".";
@@ -149,10 +180,15 @@ async function main(n, { waitMinutes = Number(process.env.AUTOMERGE_WAIT_MINUTES
     if (!auto) dispatch({}); // a guided story's PR is the owner's now; the queue moves on
   } else if (auto) {
     editLabels(n, { remove: ["in-progress"] });
-    comment(n, `**Autopilot did not merge ${pr.url}:** \`ci\` had not finished after ${waitMinutes} minutes. Run the factory workflow with issue \`${n}\` and phase \`merge\` to try again, or merge it yourself.`);
+    const why = action === "no-ci" ? "this project has no `ci.yml` workflow, and autopilot merges only after `ci` passes. Add one, then run" : `\`ci\` had not finished after ${waitMinutes} minutes. Run`;
+    comment(n, `**Autopilot did not merge ${pr.url}:** ${why} the factory workflow with issue \`${n}\` and phase \`merge\` to try again, or merge it yourself.`);
   } else {
     editLabels(n, { remove: ["in-progress"] });
-    comment(n, `**Ready for review:** ${pr.url}\n\n\`ci\` had not finished after ${waitMinutes} minutes, so check it on the PR before you merge. To have the factory wait again, run the factory workflow with issue \`${n}\` and phase \`ci\`.`);
+    const why =
+      action === "no-ci"
+        ? "This project has no `ci.yml` workflow, so nothing ran on the PR: the slice checkpoints and the full gate are the only proof."
+        : `\`ci\` had not finished after ${waitMinutes} minutes, so check it on the PR before you merge. To have the factory wait again, run the factory workflow with issue \`${n}\` and phase \`ci\`.`;
+    comment(n, `**Ready for review:** ${pr.url}\n\n${why}`);
     dispatch({});
   }
 }
