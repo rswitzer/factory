@@ -1,6 +1,6 @@
 # Factory runbook
 
-What to do when the factory or the site needs you. Commands use the `gh` CLI in a clone of `rswitzer/rswitzer.github.io`. More on how the factory works: `docs/factory.md`. Deploys and the smoke check: `docs/deploy.md`.
+What to do when the factory or the site needs you. Commands use the `gh` CLI in a clone of the project (the first project, `rswitzer/rswitzer.github.io`, is the example). More on how the factory works: `docs/factory.md`. The site sections (rolling back, `deploy.yml`, `docs/deploy.md`) are the first project's own; the factory has no deploy.
 
 ## Pause and resume the factory
 Stop the factory from starting anything new:
@@ -37,11 +37,11 @@ gh workflow run deploy.yml -f ref=<sha>
 
 ## Recover a stuck story
 A story's state is its labels: `in-progress` is the lock, one `phase:*` label says where it is, and `blocked`, `needs-clarification`, `awaiting-approval` or `in-review` say who it's waiting for.
-- **`blocked` after 3 failed attempts, or by the watchdog:** read the linked run and the `Action needed:` comment, fix the cause, then comment `/revise <notes>` on the issue. That reruns the current phase and removes `blocked`.
+- **`blocked` after 3 failed attempts, by the watchdog, or by Review:** read the linked run and the `Action needed:` comment, fix the cause, then comment `/revise <notes>` on the issue. That reruns the current phase and removes `blocked`.
 - **`in-progress` but nothing is running:** the watchdog labels it `blocked` after 45 minutes. To act sooner, comment `/revise continue` to rerun the phase, or rerun one phase by hand:
 
 ```sh
-gh workflow run factory.yml -f issue=<n> -f phase=<questions|research|design|structure|plan|implement> -f attempt=1
+gh workflow run factory.yml -f issue=<n> -f phase=<questions|research|design|structure|plan|implement|review> -f attempt=1
 ```
 
 - **Release the lock entirely** (give up on the story for now): remove `in-progress`, `blocked` and the `phase:*` label, then `gh workflow run factory.yml` to let the next story start.

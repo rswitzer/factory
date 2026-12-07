@@ -2,7 +2,7 @@
 // Stop hook for factory runs (S-62, #113): before the agent may stop, run the same checks that
 // `phase.mjs verify` runs after the Claude step, on the local branch. Failures go back to the agent
 // as the hook's reason, so it fixes them in the same session instead of costing a retry run.
-//   node "$FACTORY_DIR"/scripts/stop-check.mjs <phase>      (registered in .claude/settings.json)
+//   node "$FACTORY_DIR"/scripts/stop-check.mjs <phase>      (registered in hooks/hooks.json)
 // Only acts when FACTORY_RUN=1. Lets the stop through after MAX_SEND_BACKS send-backs, or once the
 // Claude step has run LIMIT_MINUTES, so the after-run check and retry take over.
 // Reads: ISSUE, SLICE, STORY_BASE (set by prepare, S-40) or BASE_BRANCH, RUNNER_TEMP, FACTORY_CLAUDE_START (epoch seconds),

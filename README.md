@@ -1,14 +1,17 @@
 # factory
 
-A software factory: Claude Code works a project's user stories in GitHub Actions, one QRSPI phase per run (Questions, Research, Design, Structure, Plan, Implement), with the owner as the reviewer at the gates. Extracted from [rswitzer.github.io](https://github.com/rswitzer/rswitzer.github.io), its first project (issue #100 there).
+A software factory: Claude Code works a project's user stories in GitHub Actions, one QRSPI phase per run (Questions, Research, Design, Structure, Plan, Implement, then a Review run before the owner sees the PR), with the owner as the reviewer at the gates. Extracted from [rswitzer.github.io](https://github.com/rswitzer/rswitzer.github.io), its first project (issue #100 there).
 
 ## What's here
 - `.github/workflows/factory.yml`, `reconcile.yml`, `canary.yml`: reusable workflows (`on: workflow_call`).
-- `scripts/`: the router, picker, phase runner and checks (`node --test "scripts/**/*.test.mjs"`); `scripts/models.json` picks each phase's model.
-- `phases/`: the six phase prompts.
+- `scripts/`: the router, picker, phase runner and checks (`npm test` runs `node --test "scripts/**/*.test.mjs" "hooks/*.test.mjs"`); `scripts/models.json` picks each phase's model.
+- `phases/`: the seven phase prompts (the six QRSPI phases and Review).
+- `evals/lint/`: the labeled criteria the story linter's model is tested against.
 - `hooks/`: the factory's Claude Code hooks (`hooks.json`): the PreToolUse guard, format and lint plus project rules after edits, and the Stop check. Every factory run loads them.
+- `commands/` and `.claude-plugin/`: the Claude Code plugin (`/factory-init` and the hooks).
 - `templates/`: files a project copies (the issue templates).
-- `docs/`: how the factory works (`factory.md`), the runbook and the security notes. They use the first project as the example.
+- `egress-allowlist.json`: the hosts block mode will allow (`docs/hooks.md`).
+- `docs/`: how the factory works (`factory.md`), the runbook, the security notes and the egress notes (`hooks.md`). They use the first project as the example.
 
 ## Using it in a project
 **Quick start:** install this repo as a Claude Code plugin (`.claude-plugin/plugin.json`: the hooks and `/factory-init`), then run `/factory-init` in the project. It writes the issue templates, `.github/factory.config.json`, a `project-context.md` stub, the pinned `factory.yml` and `reconcile.yml` callers, `dependabot.yml` and `.npmrc` (only files that don't exist yet, so a second run changes nothing), creates the labels, and lists the manual steps below. `--dry-run` shows what it would do.
@@ -30,7 +33,7 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
      id-token: write
    jobs:
      factory:
-       uses: rswitzer/factory/.github/workflows/factory.yml@<40-character SHA> # v0.1.0
+       uses: rswitzer/factory/.github/workflows/factory.yml@<40-character SHA> # v0.4.0
        with:
          app_id: ${{ vars.FACTORY_APP_ID }}
          paused: ${{ vars.FACTORY_PAUSED }}
@@ -49,10 +52,10 @@ A software factory: Claude Code works a project's user stories in GitHub Actions
    | `buildDir` | `dist` | The build output (the base build for before/after screenshots) |
    | `pagesGlob` | `src/**` | Changed files that mean "this story changes pages" |
    | `screenshots` | none | `{ "config": "…", "lib": "…" }`: modules exporting `routes`, `widths` and `screenshotFileName` |
-   | `fileExtensions` | none | Extra file extensions Research may cite, e.g. `["vue"]` |
+   | `fileExtensions` | none | Extra file extensions Research may cite and the after-edit hook formats and lints, e.g. `["vue"]` |
    | `canary` | `{ "dir": ".github/factory/canary", "allowedHosts": [] }` | Canary fixtures, and extra doc hosts a phase may fetch |
-   | `projectChecks` | none | `{ pattern, command }` checks (for the hooks, later) |
-   | `botLogin` | none | The App's bot login |
+   | `projectChecks` | none | `{ pattern, command }` checks the after-edit hook runs on an edited file that matches `pattern` (the command gets `FILE`) |
+   | `botLogin` | none | The App's bot login (`/factory-init` records it; the workflows take it from the caller's `bot_login`) |
    | `limits` | `{ "claudeMinutes": 45, "checkMinutes": 20, "jobMinutes": 75 }` | Time limits for a phase run: the Claude step, the checks after it, and the whole job (at least `claudeMinutes` + 25) |
    | `stopCheckpoint` | none | A lighter checkpoint for the Stop hook inside Claude's budget, e.g. one that leaves out a slow UI suite; the check after Claude still runs the slice's own checkpoint |
    | `testPorts` | none | Ports the project's test servers use, freed after the Claude step so a leftover server can't fail the checks |

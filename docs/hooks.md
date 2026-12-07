@@ -3,7 +3,7 @@
 The hooks are described in `factory.md` ("Hooks (S-53)"). This page covers the network side.
 
 ## Egress (Harden-Runner)
-Every factory and `ci` job starts with Harden-Runner. Today it runs in **audit** mode: it records every outbound connection and blocks nothing.
+Every factory, reconcile, canary and `ci` job starts with Harden-Runner. Today it runs in **audit** mode: it records every outbound connection and blocks nothing.
 
 **Block mode (S-58)** comes after at least 7 days of audit-mode runs on real stories:
 1. Download the audit (Harden-Runner insights for the factory's runs) as JSON and run `node scripts/egress.mjs check <report.json>`. It lists every endpoint that `egress-allowlist.json` doesn't cover.
