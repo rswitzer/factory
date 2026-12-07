@@ -113,6 +113,7 @@ export const MANUAL_STEPS = [
   "Create a GitHub App for the factory (contents, issues, pull requests and actions: write; no workflows), install it on this repo, and set the repo variable FACTORY_APP_ID and the secret FACTORY_APP_PRIVATE_KEY.",
   "Set the secret CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`).",
   "Optional, for allow:workflows stories: a second App with workflows: write; set FACTORY_WF_APP_ID and FACTORY_WF_APP_PRIVATE_KEY.",
+  "Optional, to be warned before the account runs out of Actions minutes: set minutesIncluded in .github/factory.config.json and the secret FACTORY_BILLING_TOKEN (see the factory README).",
   "Fill in .claude/factory/project-context.md and check the gates in .github/factory.config.json.",
   "Settings: require the `ci` status check on the default branch (no bypass); turn on Dependabot alerts and security updates; Actions → \"Require actions to be pinned to a full-length commit SHA\".",
   "Run the factory's checks in your ci from the pinned factory: check-protected-paths, check-workflow-changes, check-pins and check-lockfile-age (see the factory README).",
