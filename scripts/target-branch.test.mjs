@@ -133,6 +133,7 @@ test("automerge: merges into the feature branch and starts no deploy (stubbed gh
   const gh = fakeGh({
     "issue view 14": story,
     "pr list --head": [{ number: 30, url: "https://x/pull/30", headRefOid: "f00d", baseRefName: "feature/batch", isDraft: false }],
+    "pr view 30 --json state": { state: "OPEN" },
     "api -H Accept: application/vnd.github.raw": impl,
     "run list": [{ headSha: "f00d", status: "completed", conclusion: "success" }],
   });

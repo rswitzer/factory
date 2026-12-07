@@ -34,6 +34,9 @@ export const APP_TOKEN_STEP = "Mint the factory App token";
 export const MESSAGES = {
   stall: (minutes) =>
     `Action needed: this story is \`in-progress\`, but no factory run has been going for ${minutes} minutes and it isn't waiting at a gate, so the factory has stalled (a script crash, a cancelled run, or a run that never started). It's \`blocked\` now. Look at the last factory run, then comment \`/revise <notes>\` to rerun the phase, or remove \`in-progress\` and \`blocked\` to release it.`,
+  // The wait for ci has no phase label, so `/revise` can't rerun it; the dispatch can.
+  "ci-stall": (minutes, phase = "ci") =>
+    `Action needed: this story's PR is ready and the factory was waiting for \`ci\` on it, but no factory run has been going for ${minutes} minutes, so the wait has stalled (a cancelled or crashed run). It's \`blocked\` now. Look at the last factory run, then run the factory workflow with this issue's number and phase \`${phase}\` to wait again, or check \`ci\` on the PR and merge it yourself.`,
   "claude-auth": () =>
     "Action needed: subscription token expired, run claude setup-token and update CLAUDE_CODE_OAUTH_TOKEN. The Claude step failed to authenticate (401). After updating the secret, comment `/revise continue` to rerun the phase.",
   "app-token": () =>
@@ -94,7 +97,9 @@ export function planReconcile({ issues: allIssues, closedNextUp = [], activeRuns
   if (activeRuns === 0 && idleMinutes > stallMinutes) {
     for (const i of issues) {
       const labels = labelNames(i);
-      if (labels.includes("in-progress") && !isWaiting(labels)) flag(i.number, "stall", MESSAGES.stall(stallMinutes));
+      if (!labels.includes("in-progress") || isWaiting(labels)) continue;
+      if (labels.includes("in-review")) flag(i.number, "ci-stall", MESSAGES["ci-stall"](stallMinutes, labels.includes("autopilot") ? "merge" : "ci"));
+      else flag(i.number, "stall", MESSAGES.stall(stallMinutes));
     }
   }
 

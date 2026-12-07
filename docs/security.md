@@ -27,6 +27,7 @@ The tool lists are `TOOLS_BY_PHASE` in `scripts/phase.mjs`. The guard hook (`hoo
 The workflow's own scripts (`route.mjs`, `phase.mjs`, `automerge.mjs`) use a separate App token for labels, comments, PRs and merges. Neither token has `workflows`, so no run can change `.github/workflows/`; the one exception is Implement of an `allow:workflows` story the owner labeled, which uses a second App (S-56). The built-in `GITHUB_TOKEN` is read-only (`contents: read`). Protected paths (`.github/`, `.claude/`, `.npmrc`) are also blocked in `ci` for stories not labeled `manual` (S-45). The factory's own scripts, hooks and prompts are in this repo, outside any story's reach.
 
 ## Triggers
+- **`allow:workflows`** from anyone but the owner starts one route run, whose only job is to take the label off and say so (S-56).
 - **Labels** (`ready`, `autopilot`) and **comments** (`/approve`, `/revise`) count only when the sender is the repo owner (or the factory App), checked in the workflow's `if` and again in `route.mjs` (`isAllowedSender`). Anyone else's label or comment ends the run before anything happens.
 - **The factory App's own events** are ignored, except the `workflow_dispatch` runs it uses to chain phases (S-39).
 - **Merges** start the picker; a story PR merged into a feature branch leaves the story alone (S-46).

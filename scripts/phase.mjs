@@ -21,6 +21,7 @@ import {
   MAX_ATTEMPTS,
   PHASES,
   prOnlyNote,
+  retryNotes,
   comment,
   dispatch,
   editLabels,
@@ -450,7 +451,7 @@ function advance() {
     if (attempt < MAX_ATTEMPTS) {
       const onDefault = fallback ? `\n\nThe Claude step itself failed on \`${process.env.MODEL}\`, so the retry runs on the default model, \`${fallback}\`.` : "";
       say(`Phase **${phase}**${sliceLabel()}, attempt ${attempt} of ${MAX_ATTEMPTS}, failed its checks ([run](${runUrl})):\n\n${list}${onDefault}\n\nRetrying.`);
-      dispatch({ issue: n, phase, attempt: attempt + 1, slice: process.env.SLICE || "", model: fallback || keepModel, notes: `The previous attempt failed these checks. Fix them:\n${list}` });
+      dispatch({ issue: n, phase, attempt: attempt + 1, slice: process.env.SLICE || "", model: fallback || keepModel, notes: retryNotes(list, process.env.FACTORY_NOTES) });
     } else {
       editLabels(n, { add: ["blocked"] });
       say(`Phase **${phase}**${sliceLabel()} failed ${MAX_ATTEMPTS} times, so the story is \`blocked\` ([run](${runUrl})):\n\n${list}\n\nComment \`/revise <notes>\` to retry this phase.`);

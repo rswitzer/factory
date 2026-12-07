@@ -6,8 +6,8 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CI_MARKER, ciBackNotes, decideAfterCi, failedLogTail } from "./lib.mjs";
-import { isWaiting } from "./reconcile.mjs";
+import { CI_MARKER, ciBackNotes, decideAfterCi, failedLogTail, isMissingWorkflow } from "./lib.mjs";
+import { MARK, isWaiting, planReconcile } from "./reconcile.mjs";
 
 test("decideAfterCi: success merges or hands over; one failure goes back, the next blocks; no verdict times out", () => {
   assert.equal(decideAfterCi({ verdict: "success", autopilot: true }), "merge");
@@ -52,7 +52,8 @@ test("watchdog: a story waiting for ci (in-progress and in-review) is not at a g
 function fakeGh(responses) {
   const dir = mkdtempSync(join(tmpdir(), "gh-"));
   const log = join(dir, "gh.log");
-  writeFileSync(join(dir, "responses.json"), JSON.stringify(responses));
+  // The wait re-reads the PR when it ends; it is still open unless a test says otherwise.
+  writeFileSync(join(dir, "responses.json"), JSON.stringify({ ...responses, "pr view 30 --json state": responses["pr view 30 --json state"] || { state: "OPEN" } }));
   writeFileSync(
     join(dir, "gh"),
     `#!/usr/bin/env node
@@ -105,6 +106,7 @@ for (const [mode, labels, target] of [["guided", ["in-progress", "in-review"], n
     });
     const calls = wait(gh, 22);
     assert.ok(calls.includes("pr ready 30 --undo"), calls.join("\n"));
+    assert.ok(calls.includes("pr edit 30 --title [WIP] S-022: x"), "the draft PR's title doesn't say it is in progress");
     assert.ok(calls.includes("issue edit 22 --remove-label in-review"), "in-review stayed, or the lock was dropped");
     const said = gh.calls().find((a) => a[0] === "issue" && a[1] === "comment");
     assert.ok(said[4].startsWith(CI_MARKER));
@@ -152,4 +154,67 @@ test("Review hands both kinds of story to the ci wait and keeps the lock; the ro
   assert.match(phase, /dispatch\(\{ issue: n, phase: "merge" \}\)/);
   const route = readFileSync(new URL("./route.mjs", import.meta.url), "utf8");
   assert.match(route, /i\.phase === "merge" && !isAutopilot\(/);
+});
+
+test("decideAfterCi: a project with no ci workflow is not a timeout", () => {
+  assert.equal(decideAfterCi({ verdict: "none", autopilot: false }), "no-ci");
+  assert.equal(decideAfterCi({ verdict: "none", autopilot: true }), "no-ci");
+  assert.equal(isMissingWorkflow("could not find any workflows named ci.yml"), true);
+  assert.equal(isMissingWorkflow("HTTP 502: Bad Gateway"), false);
+});
+
+// A gh that fails `run list` the way gh does when the workflow file doesn't exist.
+function noCiGh(responses) {
+  const gh = fakeGh(responses);
+  const real = readFileSync(join(gh.dir, "gh"), "utf8");
+  writeFileSync(join(gh.dir, "gh"), real.replace("const responses", 'if (args[0] === "run" && args[1] === "list") { fs.appendFileSync(' + JSON.stringify(join(gh.dir, "gh.log")) + ', ""); process.stderr.write("could not find any workflows named ci.yml\\n"); process.exit(1); }\nconst responses'));
+  return gh;
+}
+
+test("guided, the project has no ci.yml: the reviewer gets the PR at once and the lock is released", () => {
+  const gh = noCiGh({ "issue view 26": story(26, ["in-progress", "in-review"]), "pr list --head": pr("main") });
+  const calls = wait(gh, 26);
+  assert.ok(calls.includes("issue edit 26 --remove-label in-progress"), calls.join("\n"));
+  assert.ok(calls.some((c) => /Ready for review:.*no `ci\.yml` workflow/s.test(c)), calls.join("\n"));
+  assert.ok(calls.some((c) => c.startsWith("workflow run factory.yml") && c.includes("-f issue= ")), "the picker was not started");
+});
+
+test("autopilot, the project has no ci.yml: nothing merges and the story says why", () => {
+  const gh = noCiGh({ "issue view 27": story(27, ["in-progress", "in-review", "autopilot"], "feature/batch"), "pr list --head": pr("feature/batch"), "api -H Accept: application/vnd.github.raw": impl });
+  const calls = wait(gh, 27);
+  assert.ok(!calls.some((c) => c.startsWith("pr merge")), "merged with no ci");
+  assert.ok(calls.some((c) => /Autopilot did not merge.*no `ci\.yml` workflow/s.test(c)), calls.join("\n"));
+});
+
+test("the owner merged the PR during the wait: the finished story is left alone, even when ci failed", () => {
+  const closed = { ...story(28, ["done"]), state: "CLOSED" };
+  const gh = fakeGh({ "issue view 28": story(28, ["in-progress", "in-review"]), "pr list --head": pr("main"), "run list": ciRun("failure") });
+  // The first read (before the wait) sees it open; every later one sees it closed.
+  const script = readFileSync(join(gh.dir, "gh"), "utf8");
+  writeFileSync(join(gh.dir, "gh"), script.replace("const key =", `if (args.join(" ").startsWith("issue view 28") && fs.readFileSync(${JSON.stringify(join(gh.dir, "gh.log"))}, "utf8").split("\\n").filter((l) => l.includes('"view","28"')).length > 1) { process.stdout.write(${JSON.stringify(JSON.stringify(closed))}); process.exit(0); }\nconst key =`));
+  const calls = wait(gh, 28);
+  assert.ok(!calls.some((c) => /^(issue edit|issue comment|workflow run|pr ready|pr merge)/.test(c)), calls.join("\n"));
+});
+
+test("the owner merged the PR during the wait, before the story closed: still nothing to do", () => {
+  const gh = fakeGh({ "issue view 29": story(29, ["in-progress", "in-review"]), "pr list --head": pr("main"), "run list": ciRun("success"), "pr view 30 --json state": { state: "MERGED" } });
+  const calls = wait(gh, 29);
+  assert.ok(!calls.some((c) => /^(issue edit|issue comment|workflow run)/.test(c)), calls.join("\n"));
+});
+
+test("rerun after the watchdog blocked a dead wait: blocked comes off", () => {
+  const gh = fakeGh({ "issue view 32": story(32, ["in-progress", "in-review", "blocked"]), "pr list --head": pr("main"), "run list": ciRun("success") });
+  const calls = wait(gh, 32);
+  assert.ok(calls.includes("issue edit 32 --remove-label blocked"), calls.join("\n"));
+  assert.ok(calls.includes("issue edit 32 --remove-label in-progress"));
+});
+
+test("watchdog: a dead ci wait is told to rerun the wait, not to /revise (the story has no phase label)", () => {
+  const args = (labels) => ({ issues: [{ number: 7, body: "", labels: labels.map((name) => ({ name })) }], activeRuns: 0, lastRunEndedAt: 0, now: Date.now(), owner: "o", comments: () => [], isClosed: () => true });
+  const guided = planReconcile(args(["in-progress", "in-review"])).find((a) => a.op === "comment").body;
+  assert.match(guided, /phase `ci` to wait again/);
+  assert.doesNotMatch(guided, /\/revise/);
+  assert.ok(guided.includes(MARK("ci-stall")));
+  assert.match(planReconcile(args(["in-progress", "in-review", "autopilot"])).find((a) => a.op === "comment").body, /phase `merge` to wait again/);
+  assert.match(planReconcile(args(["in-progress", "phase:plan"])).find((a) => a.op === "comment").body, /\/revise/);
 });

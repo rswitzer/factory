@@ -53,11 +53,14 @@ env:
 jobs:
   route:
     # Only the events the factory cares about, only commands from the repo owner, and never the
-    # factory App's own events (apart from workflow_dispatch).
+    # factory App's own events (apart from workflow_dispatch). S-56: an `allow:workflows` label from
+    # anyone but the owner also gets through, only so the router can take it off again.
     if: >-
       (github.event_name == 'workflow_dispatch' || github.event.sender.login != inputs.bot_login) && (
       (github.event_name == 'issues' && github.event.sender.login == github.repository_owner &&
         (github.event.label.name == 'ready' || github.event.label.name == 'autopilot')) ||
+      (github.event_name == 'issues' && github.event.label.name == 'allow:workflows' &&
+        github.event.sender.login != github.repository_owner) ||
       (github.event_name == 'pull_request' && github.event.pull_request.merged == true) ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' &&
@@ -455,6 +458,8 @@ jobs:
           FACTORY_MODEL: ${{ needs.route.outputs.model }}
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           FACTORY_CHECK_MINUTES: ${{ needs.route.outputs.check_minutes }}
+          # A retry keeps the notes this run started with (the reviewer's, Review's or the failed ci log).
+          FACTORY_NOTES: ${{ needs.route.outputs.notes }}
           # S-55: turns and tokens for the story's log comment.
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |

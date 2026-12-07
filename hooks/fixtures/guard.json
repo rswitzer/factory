@@ -44,5 +44,13 @@
   { "rule": "network", "expect": "block", "tool": "Bash", "input": { "command": "curl https://example.com/data.json" }, "env": { "PHASE": "implement", "ISSUE": "7" } },
   { "rule": "network", "expect": "block", "tool": "WebFetch", "input": { "url": "https://docs.example.dev", "prompt": "x" }, "env": { "PHASE": "plan", "ISSUE": "7" } },
   { "rule": "network", "expect": "allow", "tool": "Bash", "input": { "command": "curl -sI https://registry.npmjs.org/vitest" }, "env": { "PHASE": "implement", "ISSUE": "7" } },
-  { "rule": "network", "expect": "allow", "tool": "WebFetch", "input": { "url": "https://docs.example.dev", "prompt": "x" }, "env": { "PHASE": "research", "ISSUE": "7" } }
+  { "rule": "network", "expect": "allow", "tool": "WebFetch", "input": { "url": "https://docs.example.dev", "prompt": "x" }, "env": { "PHASE": "research", "ISSUE": "7" } },
+  { "rule": "git-safety", "expect": "block", "tool": "Bash", "input": { "command": "gh api repos/o/r/merges -f base=main -f head=story/7-x" }, "env": { "PHASE": "review", "ISSUE": "7", "STORY_BRANCH": "story/7-x" } },
+  { "rule": "git-safety", "expect": "block", "tool": "Bash", "input": { "command": "gh api repos/o/r/actions/workflows/factory.yml/dispatches -f ref=main -f 'inputs[issue]=7' -f 'inputs[phase]=merge'" }, "env": { "PHASE": "review", "ISSUE": "7", "STORY_BRANCH": "story/7-x" } },
+  { "rule": "git-safety", "expect": "block", "tool": "Bash", "input": { "command": "gh api repos/o/r/issues/7/labels --input labels.json" }, "env": { "PHASE": "review", "ISSUE": "7", "STORY_BRANCH": "story/7-x" } },
+  { "rule": "git-safety", "expect": "block", "tool": "Bash", "input": { "command": "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'" }, "env": { "PHASE": "review", "ISSUE": "7", "STORY_BRANCH": "story/7-x" } },
+  { "rule": "git-safety", "expect": "allow", "tool": "Bash", "input": { "command": "gh api repos/o/r/pulls/12/comments -f body='nit' -f path=src/a.ts -F line=3 -f commit_id=abc" }, "env": { "PHASE": "review", "ISSUE": "7", "STORY_BRANCH": "story/7-x" } },
+  { "rule": "git-safety", "expect": "allow", "tool": "Bash", "input": { "command": "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 12) { reviewThreads(first: 50) { nodes { isResolved } } } } }'" }, "env": { "PHASE": "review", "ISSUE": "7", "STORY_BRANCH": "story/7-x" } },
+  { "rule": "git-safety", "expect": "allow", "tool": "Bash", "input": { "command": "gh api -X GET repos/o/r/pulls/12/files -f per_page=100" }, "env": { "PHASE": "review", "ISSUE": "7", "STORY_BRANCH": "story/7-x" } },
+  { "rule": "git-safety", "expect": "allow", "tool": "Bash", "input": { "command": "gh api repos/o/r/pulls/12/files" }, "env": { "PHASE": "review", "ISSUE": "7", "STORY_BRANCH": "story/7-x" } }
 ]

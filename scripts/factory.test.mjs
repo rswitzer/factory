@@ -352,3 +352,52 @@ test("every label fits GitHub's limits (name 50 characters, description 100), or
     assert.match(color, /^[0-9a-f]{6}$/, `label "${name}" color must be six hex digits`);
   }
 });
+
+test("a fix round (Review or ci sent the story back) needs a fix commit, not every step of the slice again", async () => {
+  const { startSlice, finishSlice } = await import("./lib.mjs");
+  const { sliceEvidence } = await import("./evidence.mjs");
+  const { checkSlice } = await import("./check-phase.mjs");
+  const plan = "### Slice 1: a\n1. One\n   Verify: `true`\n### Slice 2: b\n2. Two\n   Verify: `true`\n3. Three\n   Verify: `true`\n";
+  const docs = { plan, implement: "### Slice 1\n### Slice 2\n" };
+  const structureMd = "## Slices\n1. a\n   Checkpoint: `true`\n2. b\n   Checkpoint: `true`\n";
+  // Both slices are done; the fix round reruns the last one from the current head.
+  let progress = finishSlice(finishSlice({ planHash: "p", slices: 2, done: [], current: null, start: null }, 1), 2);
+  ({ progress } = startSlice(progress, { planHash: "p", total: 2, head: "c".repeat(40), slice: "2" }));
+  const evidence = (subjects) =>
+    sliceEvidence({
+      n: 7,
+      dir: "docs/qrspi/7",
+      slice: "2",
+      progress,
+      structureMd,
+      git: (args) => (args[0] === "log" ? subjects.map((s, i) => `${String(i).repeat(40)} ${s}`).join("\n") : ""),
+      run: (name, command) => ({ name, command, ok: true, output: "" }),
+    });
+  const check = (slice) => {
+    const errors = [];
+    checkSlice({ slice, issueNumber: 7, dir: "docs/qrspi/7", docs, errors });
+    return errors;
+  };
+  const fixed = evidence(["#7 step 3: fix the layout spec"]);
+  assert.equal(fixed.redo, true);
+  assert.deepEqual(check(fixed), []);
+  // A fix round that committed no fix still fails.
+  assert.match(check(evidence(["qrspi(#7): implement slice 2 of 2"])).join("\n"), /no fix commit "#7 step <k>: fix …"/);
+  // A first run of the slice still needs every step.
+  assert.match(check({ ...fixed, redo: false }).join("\n"), /no commit "#7 step 2: …" for plan step 2/);
+});
+
+test("a retry keeps the notes the phase started with, and doesn't nest them on the next retry", async () => {
+  const { retryNotes } = await import("./lib.mjs");
+  assert.equal(retryNotes("- a check failed", ""), "The previous attempt failed these checks. Fix them:\n- a check failed");
+  const second = retryNotes("- a check failed", "`ci` failed on the PR. Fix exactly what failed.\nFailed steps: ci / UI tests");
+  assert.match(second, /^The previous attempt failed these checks\. Fix them:\n- a check failed\n\nThe notes this phase started with:\n`ci` failed on the PR\./);
+  const third = retryNotes("- another check failed", second);
+  assert.equal(third.match(/The notes this phase started with:/g).length, 1);
+  assert.match(third, /- another check failed\n\nThe notes this phase started with:\n`ci` failed on the PR\. Fix exactly what failed\.\nFailed steps: ci \/ UI tests$/);
+  assert.doesNotMatch(third, /- a check failed/);
+  const src = (await import("node:fs")).readFileSync(new URL("./phase.mjs", import.meta.url), "utf8");
+  assert.match(src, /notes: retryNotes\(list, process\.env\.FACTORY_NOTES\)/);
+  const wf = (await import("node:fs")).readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");
+  assert.match(wf.slice(wf.indexOf("- name: Advance the story")), /FACTORY_NOTES: \$\{\{ needs\.route\.outputs\.notes \}\}/);
+});

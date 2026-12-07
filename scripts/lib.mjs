@@ -451,8 +451,16 @@ export function prOnlyHits(command, prOnly = []) {
   const norm = (s) => String(s).trim().replace(/\s+/g, " ");
   const segments = String(command || "")
     .split(/&&|\|\||[;|\n]/)
-    // `! UI=1 npm run x` and `(npm run x)` still run x whole.
-    .map((s) => norm(s).replace(/^[!(\s]+/, "").replace(/^(?:\w+=\S*\s+)+/, "").replace(/[)\s]+$/, ""));
+    // `! UI=1 npm run x`, `(npm run x)`, `npm run x 2>&1`, `npm run x > out.txt` and `npm run x --`
+    // still run x whole: redirections and a bare `--` narrow nothing.
+    .map((s) =>
+      norm(s)
+        .replace(/\s*(?:\d*|&)>{1,2}&?\s*[^\s)]+/g, "")
+        .replace(/^[!(\s]+/, "")
+        .replace(/^(?:\w+=\S*\s+)+/, "")
+        .replace(/[)\s]+$/, "")
+        .replace(/\s+--$/, ""),
+    );
   return [...new Set(prOnly.map(norm).filter((p) => p && segments.includes(p)))];
 }
 
@@ -477,11 +485,32 @@ export const CI_MARKER = "<!-- factory-ci:failed -->";
  *   success -> "merge" (autopilot) or "ready" (guided: tell the reviewer)
  *   failure -> "back" (Implement fixes it once), then "blocked"
  *   pending -> "timeout": ci didn't finish in the wait
+ *   none    -> "no-ci": the project has no ci workflow, so there is nothing to wait for
  */
 export function decideAfterCi({ verdict, autopilot, priorFailures = 0 }) {
   if (verdict === "success") return autopilot ? "merge" : "ready";
   if (verdict === "failure") return priorFailures < MAX_CI_SEND_BACKS ? "back" : "blocked";
+  if (verdict === "none") return "no-ci";
   return "timeout";
+}
+
+/** Whether a failed `gh run list --workflow <file>` failed because the project has no such workflow. */
+export const isMissingWorkflow = (text) => /could not find any workflows? named/i.test(String(text || ""));
+
+const RETRY_PREFIX = "The previous attempt failed these checks. Fix them:";
+const STARTED_WITH = "The notes this phase started with:";
+
+/**
+ * The notes for a retry: the failed checks, then the notes the phase first started with (the
+ * reviewer's `/revise`, Review's findings, the failed ci log). Without them the retry only knows
+ * which checks failed, not what it was asked to do. `original` is this run's own notes, which on a
+ * second retry already carry the first run's.
+ */
+export function retryNotes(list, original = "") {
+  const o = String(original || "").trim();
+  const at = o.indexOf(STARTED_WITH);
+  const first = at >= 0 ? o.slice(at + STARTED_WITH.length).trim() : o.startsWith(RETRY_PREFIX) ? "" : o;
+  return `${RETRY_PREFIX}\n${list}${first ? `\n\n${STARTED_WITH}\n${first.slice(0, 6000)}` : ""}`;
 }
 
 /** The end of a failed run's log, without timestamps and colour codes, short enough for a dispatch input. */
