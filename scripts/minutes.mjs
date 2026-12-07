@@ -12,16 +12,19 @@ import { existsSync, readFileSync } from "node:fs";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.mjs";
-import { FACTORY_BOT, gh, ghJson, issueComments, setOutput } from "./lib.mjs";
+import { FACTORY_BOT, gh, ghJson, issueComments, LABELS, setOutput } from "./lib.mjs";
 
 export const MINUTES_MARKER = "<!-- factory-minutes -->";
 export const MINUTES_TITLE = "Actions minutes";
 export const MINUTES_LABEL = "factory-minutes";
 
-// ---- The billing API. UNVERIFIED: GitHub's docs could not be reached when this was written. ----
+// ---- The billing API. UNVERIFIED: GitHub's docs could not be reached when this was written or reviewed. ----
 // The route and the answer's shape are the usage report of GitHub's current billing platform as
-// remembered (https://docs.github.com/en/rest/billing/usage). If either is wrong the read fails or
-// gives no reading, which is one log line and nothing else. Only these two functions know the API.
+// remembered (https://docs.github.com/en/rest/billing/usage). A web search at review agreed on the two
+// routes and on the names `usageItems`, `unitType` and `netAmount`; nobody has read the page itself or
+// run the call. A wrong guess is harmless: a wrong route fails the read, and an answer without
+// `usageItems`, or with other field names, gives no reading or a count of 0. Each is one log line, no
+// warning and no hold. Only these two functions know the API.
 
 /** The usage report for the owner's account, this month (UTC). */
 export function billingPath({ owner, ownerType = "User", now = new Date() }) {
@@ -83,18 +86,25 @@ export function decideMinutes({ reading, included, warnPercent }) {
 
 const n = (x) => x.toLocaleString("en-US");
 
+const KEY_OPEN = "<!-- factory-minutes-key: ";
+/** The key line of a warning comment (month and state), or "" when it has none. */
+const keyOf = (body) => new RegExp(`^${KEY_OPEN}(.*?) -->$`, "m").exec(body || "")?.[1] ?? "";
+
 /** The warning comment. */
 export function renderWarning({ used, included, percent, warnPercent, hold, paid, switched, now = new Date() }) {
   const month = now.toISOString().slice(0, 7);
+  // What makes a warning news: the month and what is held. postWarning opens a closed issue again only when this changes.
+  const key = `${month} ${switched ? "switch" : hold ? "hold" : "warn"}`;
   const state = switched
     ? "The factory set the pause switch (`FACTORY_PAUSED`), so no factory job does anything. When you have dealt with it, resume with `gh variable delete FACTORY_PAUSED`."
     : hold
-      ? "The factory is not picking new stories. Stories already started carry on. It picks again by itself when usage is back under the level (the count starts again each month), or when you raise `minutesWarnPercent` or `minutesIncluded` in `.github/factory.config.json`."
+      ? "The factory is not picking new stories. Stories already in progress carry on; a story that ran ahead and is parked waits. It picks again at the first factory run after usage is back under the level (the count starts again each month) or after you raise `minutesWarnPercent` or `minutesIncluded` in `.github/factory.config.json`. If nothing starts a run by then, run the factory workflow by hand with no inputs."
       : paid
         ? "The account is paying for minutes beyond the included ones, so jobs keep starting until its spending limit is reached. The factory can't read that limit, so it still picks new stories."
         : "The factory still picks new stories.";
   return [
     MINUTES_MARKER,
+    `${KEY_OPEN}${key} -->`,
     `**${n(used)} of ${n(included)} included Actions minutes are used (${percent}%)** in ${month}. That is at or over the warning level of ${warnPercent}% (\`minutesWarnPercent\`).`,
     "",
     state,
@@ -106,7 +116,7 @@ export function renderWarning({ used, included, percent, warnPercent, hold, paid
 }
 
 const ISSUE_BODY =
-  "The factory warns here when the account's GitHub Actions minutes are nearly used up (factory issue #30). It keeps one comment below and edits it in place. Close this issue when you have read it; the factory opens it again the next time.";
+  "The factory warns here when the account's GitHub Actions minutes are nearly used up (factory issue #30). It keeps one comment below and edits it in place. Close this issue when you have read it; the factory opens it again when there is news: a new month, or a change in what it holds.";
 
 const byBot = (x, bot) => (x.user?.login || "").toLowerCase() === bot.toLowerCase();
 
@@ -118,7 +128,16 @@ export function postWarning(body, { api = ghJson, run = gh, bot = FACTORY_BOT } 
   if (!bot) throw new Error("no bot login, so the factory's own warning can't be told from anyone else's");
   const listed = api(["api", `repos/{owner}/{repo}/issues?labels=${MINUTES_LABEL}&state=all&per_page=100`]) || [];
   let issue = listed.filter((i) => !i.pull_request && i.title === MINUTES_TITLE && byBot(i, bot)).sort((a, b) => a.number - b.number)[0];
+  const created = !issue;
   if (!issue) {
+    try {
+      // The issue is found again by its label. A label that didn't exist yet could be left off the new
+      // issue, and then every check would open another one. route.mjs makes the labels only after this runs.
+      const [color, description] = LABELS[MINUTES_LABEL];
+      run(["label", "create", MINUTES_LABEL, "--color", color, "--description", description, "--force"]);
+    } catch {
+      // The label may be there already; the issue is still opened.
+    }
     issue = JSON.parse(run(["api", "-X", "POST", "repos/{owner}/{repo}/issues", "-f", `title=${MINUTES_TITLE}`, "-f", `body=${ISSUE_BODY}`, "-f", `labels[]=${MINUTES_LABEL}`]));
     try {
       // Pinned, so it is the first thing on the issues page. GitHub allows three pinned issues; a fourth is refused.
@@ -126,11 +145,14 @@ export function postWarning(body, { api = ghJson, run = gh, bot = FACTORY_BOT } 
     } catch {
       // Not pinned; the issue and its comment are still there.
     }
-  } else if (issue.state === "closed") {
-    // Editing a comment notifies nobody; opening the issue again does.
-    run(["api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${issue.number}`, "-f", "state=open"]);
   }
   const existing = issueComments(issue.number, api).find((c) => byBot(c, bot) && (c.body || "").startsWith(MINUTES_MARKER));
+  // Editing a comment notifies nobody; opening the issue again does. Every route run comes here while
+  // usage is over the level, so a closed issue (the owner has read it) is opened again only for news:
+  // another month, or a change in what is held.
+  if (!created && issue.state === "closed" && !(existing && keyOf(existing.body) && keyOf(existing.body) === keyOf(body))) {
+    run(["api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${issue.number}`, "-f", "state=open"]);
+  }
   if (existing) run(["api", "-X", "PATCH", `repos/{owner}/{repo}/issues/comments/${existing.id}`, "-f", `body=${body}`]);
   else run(["api", "-X", "POST", `repos/{owner}/{repo}/issues/${issue.number}/comments`, "-f", `body=${body}`]);
 }
@@ -138,8 +160,10 @@ export function postWarning(body, { api = ghJson, run = gh, bot = FACTORY_BOT } 
 /**
  * The whole check: { hold }. `billingApi(path)` reads with the billing token, `api`/`run` are the
  * App's `gh`, `setSwitch()` sets FACTORY_PAUSED. Never throws; each thing it can't do is one line.
+ * `warnOnly` (the canary) never sets the switch: a pause there would leave the canary job waiting
+ * hours for canaries that can't run, on an account that is nearly out of minutes.
  */
-export function checkMinutes({ config, owner, ownerType, token, bot = FACTORY_BOT, now = new Date(), api = ghJson, run = gh, billingApi, setSwitch, log = console.log }) {
+export function checkMinutes({ config, owner, ownerType, token, warnOnly = false, bot = FACTORY_BOT, now = new Date(), api = ghJson, run = gh, billingApi, setSwitch, log = console.log }) {
   const included = config.minutesIncluded;
   if (!Number.isInteger(included) || included <= 0) {
     log("minutes: not checked: `minutesIncluded` is not set in factory.config.json");
@@ -158,7 +182,7 @@ export function checkMinutes({ config, owner, ownerType, token, bot = FACTORY_BO
   log(`minutes: ${decision.why}`);
   if (!decision.warn) return { hold: false };
   let switched = false;
-  if (decision.hold && config.minutesPauseSwitch === true) {
+  if (decision.hold && config.minutesPauseSwitch === true && !warnOnly) {
     try {
       setSwitch();
       switched = true;
@@ -184,13 +208,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const eventPath = process.env.GITHUB_EVENT_PATH;
     const event = eventPath && existsSync(eventPath) ? JSON.parse(readFileSync(eventPath, "utf8")) : {};
     // The billing token is the owner's own, so it is used for these two calls only. No retries, and a
-    // time limit: this runs before every route job.
-    const asOwner = (args) => execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, env: { ...process.env, GH_TOKEN: token } });
+    // time limit: this runs before every route job. The report has an item per day, SKU and repository,
+    // so a busy account's answer can pass Node's default 1 MiB buffer late in the month.
+    const asOwner = (args) => execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GH_TOKEN: token } });
     ({ hold } = checkMinutes({
       config: loadConfig(),
       owner: process.env.GITHUB_REPOSITORY_OWNER || "",
       ownerType: event.repository?.owner?.type,
       token,
+      warnOnly: String(process.env.FACTORY_MINUTES_WARN_ONLY ?? "").trim() === "true",
       billingApi: (path) => JSON.parse(asOwner(["api", "-H", "X-GitHub-Api-Version: 2022-11-28", path])),
       setSwitch: () => asOwner(["variable", "set", "FACTORY_PAUSED", "--body", "true"]),
     }));

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULTS, loadConfig, validateConfig } from "./config.mjs";
 import { LABELS } from "./lib.mjs";
+import { pickNext } from "./next-story.mjs";
 import { billingPath, checkMinutes, decideMinutes, fetchUsage, holdsPicker, MINUTES_LABEL, MINUTES_MARKER, MINUTES_TITLE, postWarning, readUsage, renderWarning } from "./minutes.mjs";
 
 const BOT = "test-factory[bot]";
@@ -44,7 +45,7 @@ function fakeRepo({ issues = [], comments = {} } = {}) {
 }
 
 /** Run the whole check with stand-ins; `usage` is the billing response, or an Error to throw. */
-function check({ config = {}, usage = fixture("usage.json"), token = "t", repo = fakeRepo(), setSwitch } = {}) {
+function check({ config = {}, usage = fixture("usage.json"), token = "t", repo = fakeRepo(), setSwitch, warnOnly } = {}) {
   const lines = [];
   const billing = [];
   const switched = [];
@@ -53,6 +54,7 @@ function check({ config = {}, usage = fixture("usage.json"), token = "t", repo =
     owner: "the-owner",
     ownerType: "User",
     token,
+    warnOnly,
     bot: BOT,
     now: NOW,
     api: repo.api,
@@ -206,13 +208,53 @@ test("checkMinutes: only the factory App's issue and comment count; someone else
   assert.equal(own.comments[8][1].user.login, BOT);
 });
 
-test("postWarning: a closed Actions minutes issue is opened again, so the owner hears about it", () => {
-  const repo = fakeRepo({ issues: [{ number: 8, title: MINUTES_TITLE, state: "closed", user: { login: BOT } }], comments: { 8: [{ id: 3, user: { login: BOT }, body: `${MINUTES_MARKER}\nold` }] } });
-  postWarning(`${MINUTES_MARKER}\nnew`, { api: repo.api, run: repo.run, bot: BOT });
-  assert.deepEqual(repo.writes.map((w) => [w.method, w.path, w.state]), [["PATCH", "repos/{owner}/{repo}/issues/8", "open"], ["PATCH", "repos/{owner}/{repo}/issues/comments/3", undefined]]);
-  assert.equal(repo.comments[8][0].body, `${MINUTES_MARKER}\nnew`);
+test("postWarning: a closed Actions minutes issue is opened again only when the warning is new", () => {
+  const key = (k) => `${MINUTES_MARKER}\n<!-- factory-minutes-key: ${k} -->\n`;
+  const closed = (body) => fakeRepo({ issues: [{ number: 8, title: MINUTES_TITLE, state: "closed", user: { login: BOT } }], comments: { 8: [{ id: 3, user: { login: BOT }, body }] } });
+  const states = (repo) => repo.writes.map((w) => [w.method, w.path, w.state]);
+  const edit = ["PATCH", "repos/{owner}/{repo}/issues/comments/3", undefined];
+  const reopen = ["PATCH", "repos/{owner}/{repo}/issues/8", "open"];
+  // The owner read it and closed it; the same warning on the next route run edits the comment and notifies nobody.
+  const same = closed(`${key("2026-11 hold")}old`);
+  postWarning(`${key("2026-11 hold")}new`, { api: same.api, run: same.run, bot: BOT });
+  assert.deepEqual(states(same), [edit]);
+  assert.equal(same.comments[8][0].body, `${key("2026-11 hold")}new`);
+  // A new month, or a change in what is held, is news: the issue opens again.
+  for (const next of ["2026-12 hold", "2026-11 switch"]) {
+    const repo = closed(`${key("2026-11 hold")}old`);
+    postWarning(`${key(next)}new`, { api: repo.api, run: repo.run, bot: BOT });
+    assert.deepEqual(states(repo), [reopen, edit], next);
+  }
+  // A closed issue whose comment is gone, or has no key (written before the key existed), opens again.
+  const bare = closed(`${MINUTES_MARKER}\nold`);
+  postWarning(`${key("2026-11 hold")}new`, { api: bare.api, run: bare.run, bot: BOT });
+  assert.deepEqual(states(bare), [reopen, edit]);
   // With no bot login nothing can be told apart, so nothing is written.
-  assert.throws(() => postWarning("x", { api: repo.api, run: repo.run, bot: "" }), /bot login/);
+  assert.throws(() => postWarning("x", { api: same.api, run: same.run, bot: "" }), /bot login/);
+});
+
+test("checkMinutes: the owner can close the warning; later checks in the same month and state don't reopen it", () => {
+  const repo = fakeRepo();
+  check({ repo });
+  repo.issues[0].state = "closed";
+  repo.writes.length = 0;
+  check({ repo });
+  assert.ok(!repo.writes.some((w) => w.state === "open"), JSON.stringify(repo.writes.map((w) => [w.method, w.path])));
+  assert.equal(repo.writes.filter((w) => w.method === "PATCH").length, 1);
+});
+
+test("checkMinutes: the label exists before the issue is opened with it, so the next check finds the issue", () => {
+  const r = check();
+  const label = r.repo.writes.findIndex((w) => w.args[0] === "label" && w.args[1] === "create" && w.args[2] === MINUTES_LABEL);
+  const issue = r.repo.writes.findIndex((w) => w.method === "POST" && /\/issues$/.test(w.path));
+  assert.ok(label >= 0 && label < issue);
+});
+
+test("checkMinutes: warn-only (the canary) warns but never sets the pause switch", () => {
+  const r = check({ config: { minutesPauseSwitch: true }, warnOnly: true });
+  assert.deepEqual(r.switched, []);
+  assert.equal(r.repo.comments[900].length, 1);
+  assert.doesNotMatch(r.repo.comments[900][0].body, /gh variable delete/);
 });
 
 test("checkMinutes: a billing call the token may not make logs one line, holds nothing and doesn't throw", () => {
@@ -281,6 +323,12 @@ test("the label for the Actions minutes issue is one of the factory's labels", (
   assert.ok(LABELS[MINUTES_LABEL]);
 });
 
+test("the picker never takes the Actions minutes issue for a story, even labeled ready", () => {
+  const issue = (number, labels) => ({ number, body: "", labels: labels.map((name) => ({ name })) });
+  assert.equal(pickNext([issue(3, ["ready", MINUTES_LABEL])], () => true).issue, null);
+  assert.equal(pickNext([issue(3, ["ready", MINUTES_LABEL]), issue(4, ["ready"])], () => true).issue, 4);
+});
+
 // ---- the command line and the picker ----
 
 const CLI = new URL("./minutes.mjs", import.meta.url).pathname;
@@ -295,12 +343,12 @@ function stubGh(script = "echo '[]'") {
   return { dir, out, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : []) };
 }
 
-function cli(env, script) {
+function cli(env, script, config = JSON.stringify({ minutesIncluded: 3000 })) {
   const gh = stubGh(script);
   writeFileSync(join(gh.dir, "event.json"), JSON.stringify({ repository: { owner: { login: "the-owner", type: "User" } } }));
   // Outside a git repo the config is read from the working tree.
   mkdirSync(join(gh.dir, ".github"));
-  writeFileSync(join(gh.dir, ".github/factory.config.json"), JSON.stringify({ minutesIncluded: 3000 }));
+  writeFileSync(join(gh.dir, ".github/factory.config.json"), config);
   const stdout = execFileSync(process.execPath, [CLI], {
     cwd: gh.dir,
     env: { PATH: `${gh.dir}:${process.env.PATH}`, GITHUB_REPOSITORY_OWNER: "the-owner", FACTORY_BOT: BOT, GITHUB_EVENT_PATH: join(gh.dir, "event.json"), GITHUB_OUTPUT: gh.out, ...env },
@@ -335,6 +383,18 @@ test("minutes.mjs: a broken config doesn't fail the step either", () => {
   assert.match(stdout, /^minutes: not checked/);
   assert.match(readFileSync(gh.out, "utf8"), /^hold=false$/m);
   assert.deepEqual(gh.calls(), []);
+});
+
+test("minutes.mjs: FACTORY_MINUTES_WARN_ONLY keeps the billing token away from the pause switch", () => {
+  const usage = JSON.stringify({ usageItems: [{ product: "Actions", unitType: "minutes", quantity: 2900, netAmount: 0 }] });
+  const script = `case "$*" in *settings/billing/usage*) echo '${usage}';; *) echo '[]';; esac`;
+  const config = JSON.stringify({ minutesIncluded: 3000, minutesPauseSwitch: true });
+  const on = cli({ FACTORY_BILLING_TOKEN: "t" }, script, config);
+  assert.ok(on.calls.some((c) => c.startsWith("variable set FACTORY_PAUSED")), on.calls.join("\n"));
+  assert.match(on.out, /^hold=true$/m);
+  const warnOnly = cli({ FACTORY_BILLING_TOKEN: "t", FACTORY_MINUTES_WARN_ONLY: "true" }, script, config);
+  assert.ok(!warnOnly.calls.some((c) => c.startsWith("variable set")), warnOnly.calls.join("\n"));
+  assert.ok(warnOnly.calls.some((c) => /settings\/billing\/usage/.test(c)));
 });
 
 function route(env = {}) {
@@ -401,6 +461,10 @@ test("workflows: every route job and the canary check the minutes before the pic
     // The secret is optional: a project that doesn't set it changes nothing.
     assert.match(yml, /\n {6}FACTORY_BILLING_TOKEN:\n(?: {8}#.*\n)* {8}required: false\n/, file);
   }
+  // The canary only warns: its step asks for warn-only, and the route job's doesn't.
+  const minutesStep = (file, job) => steps(workflow(file), job).find((s) => s.includes("scripts/minutes.mjs"));
+  assert.match(minutesStep("canary.yml", "canary"), /\n\s+FACTORY_MINUTES_WARN_ONLY: "true"\n/);
+  assert.doesNotMatch(minutesStep("factory.yml", "route"), /FACTORY_MINUTES_WARN_ONLY/);
   const routeSteps = steps(workflow("factory.yml"), "route");
   const picker = routeSteps.find((s) => s.includes('"$FACTORY_DIR/scripts/route.mjs"'));
   assert.match(picker, /FACTORY_MINUTES_HOLD: \$\{\{ steps\.minutes\.outputs\.hold \}\}/);
