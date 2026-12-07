@@ -442,6 +442,67 @@ export function checkpointCommand(structureMd, k) {
   return m ? m[1].trim() : null;
 }
 
+/**
+ * The `prOnly` commands that `command` runs whole. A PR-only check (config `prOnlyChecks`, e.g. a
+ * slow UI suite) runs once, in ci on the PR, so a checkpoint or `Verify:` may not run it with no
+ * arguments. A targeted run (`npm run test:ui -- tests/ui/x.spec.ts`) is a different command and passes.
+ */
+export function prOnlyHits(command, prOnly = []) {
+  const norm = (s) => String(s).trim().replace(/\s+/g, " ");
+  const segments = String(command || "")
+    .split(/&&|\|\||[;|\n]/)
+    // `! UI=1 npm run x` and `(npm run x)` still run x whole.
+    .map((s) => norm(s).replace(/^[!(\s]+/, "").replace(/^(?:\w+=\S*\s+)+/, "").replace(/[)\s]+$/, ""));
+  return [...new Set(prOnly.map(norm).filter((p) => p && segments.includes(p)))];
+}
+
+/** The prompt note that tells Structure, Plan, Implement and Review about the project's PR-only checks. */
+export function prOnlyNote(prOnly = []) {
+  if (!prOnly.length) return "";
+  const list = prOnly.map((c) => `\`${c}\``).join(", ");
+  return [
+    `PR-only checks (the project's \`prOnlyChecks\`): ${list}. Each runs once, in \`ci\` on the PR after Review, not in a slice.`,
+    "Never put one whole in a checkpoint or a `Verify:` line (the workflow rejects it), and never run one whole in your session.",
+    "A targeted run is fine: the same command with arguments that narrow it to what the slice touches, such as `<command> -- <test files>`.",
+    "If `ci` fails on the PR, the factory sends the failure back to Implement.",
+  ].join(" ");
+}
+
+/** How many times `ci` on a story's PR may fail and go back to Implement before the owner is asked. */
+export const MAX_CI_SEND_BACKS = 1;
+export const CI_MARKER = "<!-- factory-ci:failed -->";
+
+/**
+ * What the ci wait does next. `verdict` is ciVerdict's; `priorFailures` counts earlier ci send-backs.
+ *   success -> "merge" (autopilot) or "ready" (guided: tell the reviewer)
+ *   failure -> "back" (Implement fixes it once), then "blocked"
+ *   pending -> "timeout": ci didn't finish in the wait
+ */
+export function decideAfterCi({ verdict, autopilot, priorFailures = 0 }) {
+  if (verdict === "success") return autopilot ? "merge" : "ready";
+  if (verdict === "failure") return priorFailures < MAX_CI_SEND_BACKS ? "back" : "blocked";
+  return "timeout";
+}
+
+/** The end of a failed run's log, without timestamps and colour codes, short enough for a dispatch input. */
+export function failedLogTail(log, { lines = 40, chars = 4000 } = {}) {
+  const clean = String(log || "")
+    .split("\n")
+    // `gh run view --log-failed` prefixes each line with "job\tstep\ttimestamp ".
+    // eslint-disable-next-line no-control-regex -- \u001b starts the terminal colour codes being stripped
+    .map((l) => l.replace(/^.*?\t.*?\t/, "").replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z\s?/, "").replace(/\u001b\[[0-9;]*m/g, "").trimEnd())
+    .filter(Boolean);
+  return clean.slice(-lines).join("\n").slice(-chars);
+}
+
+/** The notes Implement gets when ci fails on the story's PR. */
+export const ciBackNotes = ({ failedSteps = [], tail = "", runUrl = "" }) =>
+  [
+    `\`ci\` failed on the PR${runUrl ? ` (${runUrl})` : ""}. Fix exactly what failed, add a step commit for each fix, and update implementation.md. The slice's other steps are done: don't redo them. Run only the failing tests to check your fix, run the slice's checkpoint once, then push and stop.`,
+    failedSteps.length ? `Failed steps: ${failedSteps.join("; ")}` : "",
+    tail ? `The end of the failed log:\n${tail}` : "",
+  ].filter(Boolean).join("\n");
+
 /** Numbers of the slices listed under `## Slices` in structure.md. */
 export function structureSliceNumbers(structureMd) {
   return [...slicesSection(structureMd).matchAll(/^(\d+)\.\s+/gm)].map((m) => Number(m[1]));

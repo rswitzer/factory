@@ -35,8 +35,8 @@ Anything that differs from plan.md and why. (or "None")
 ```
 Add each slice's proof to `## How to review` as you go. Commit it with the slice's last step, and push to `{{BRANCH}}`.
 
-## A Review fix round (#29)
-When the run notes say "Review found blocking problems", the slice's steps are already committed. Make only the listed fixes, one commit each (`#{{ISSUE}} step <k>: fix <what>`), update `implementation.md`, run the slice's checkpoint once, push and stop. Don't redo the slice's other steps or re-run commands you don't need: the session has a time limit, and the workflow checks everything again after you stop.
+## A fix round (#29)
+When the run notes say "Review found blocking problems" or "`ci` failed on the PR", the slice's steps are already committed. For a `ci` failure, the notes carry the failed steps and the end of the log: run only the failing tests to reproduce and check your fix. Make only the listed fixes, one commit each (`#{{ISSUE}} step <k>: fix <what>`), update `implementation.md`, run the slice's checkpoint once, push and stop. Don't redo the slice's other steps or re-run commands you don't need: the session has a time limit, and the workflow checks everything again after you stop.
 
 ## The last slice
 The last slice also has the `### Final` steps. Run the full gate: `{{FULL_GATE}}` (the workflow runs it again). Make sure `## How to review` covers every AC.
@@ -47,6 +47,8 @@ The workflow checks this (S-31): every AC-n must be named in `## How to review`,
 
 ## Checks too long for the session (#35)
 After you stop, the workflow runs this slice's checkpoint and, on the last slice, the full gate, and records the results in `{{DIR}}/verify.json` for Review. If a command a criterion needs can't finish in your session (a long UI suite, say), don't start it over and over: run what you can (the specs your change touches), then say in `## How to review` which AC it proves and that the workflow's verify run proves it, for example "AC-8: `npm run test:ui` runs in the workflow's verify step; `layout.spec.ts` passed 40/40 here". Don't mark that AC as not proved or partial: if the verify run fails, the slice fails and you get its output to fix. Never write `verify.json` yourself.
+
+**PR-only checks.** If the run header lists them, they run once, in `ci` on the PR after Review, and not in the workflow's verify run either. Run a targeted part in your session (the specs your change touches) and say in `## How to review` which AC the full run proves, for example "AC-8: `npm run test:ui` runs in `ci` on the PR; `layout.spec.ts` passed 40/40 here". If `ci` fails, you get its output to fix.
 
 ## Keep the context small
 - Use a sub-agent (Task) for broad searches, or to read long output (build logs, test output). Have it return only what matters.

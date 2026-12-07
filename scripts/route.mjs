@@ -138,6 +138,8 @@ const lint = name === "issues" && event.label?.name === "ready" ? await lintResu
 if (name === "workflow_dispatch") {
   const i = event.inputs || {};
   if (i.issue && i.phase === "merge" && !isAutopilot(getIssue(Number(i.issue)))) emit({}, `#${i.issue} is not on autopilot; not merging`);
+  // `ci` waits for ci on a guided story's PR and never merges; an autopilot story's wait is `merge`.
+  else if (i.issue && i.phase === "ci" && isAutopilot(getIssue(Number(i.issue)))) emit({ issue: i.issue, phase: "merge" }, "dispatch: an autopilot story's ci wait is its merge");
   else if (i.issue && i.phase) emit({ issue: i.issue, phase: i.phase, attempt: Number(i.attempt || 1), notes: i.notes || "", slice: i.slice || "", model: i.model || "", lane: laneOf(i.issue, i.phase) }, "dispatch");
   else pick("dispatch without an issue");
 } else if (name === "issues" && event.label?.name === "autopilot") {

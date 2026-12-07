@@ -16,6 +16,8 @@ Example: "one item renders at its route with its schema and a test", then "the l
 
 Each slice ends with a **checkpoint**: one command, in backticks, that exits 0 when the slice works (a test, the build plus a check on its output, the type check). The workflow runs it after the slice, from a clean `npm ci`, so it must work unattended. Chain steps with `&&`; for a check that must fail, invert it (`! UI_FIXTURE=1 npm run test:ui`).
 
+Keep checkpoints fast: they run after every slice and again on every retry. If the run header lists **PR-only checks**, never put one whole in a checkpoint (checked). Use a targeted run that covers what the slice touches, and name the PR-only check under `## Proving the criteria` for any criterion that needs the full run: `ci` runs it once on the PR.
+
 Each slice is also one Implement session (ADR-015). Size slices so one session can finish one, and remember the next session starts with no memory of this one.
 
 ## Output: `{{DIR}}/structure.md` (under 150 lines, checked)

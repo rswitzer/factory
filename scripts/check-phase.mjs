@@ -11,6 +11,7 @@ import {
   BASE_BRANCH,
   PHASES,
   checkpointCommand,
+  prOnlyHits,
   ghJson,
   parseCriteria,
   planSlices,
@@ -74,7 +75,7 @@ const REF = { test: (l) => (REF_CACHE ??= refPattern(loadConfig().fileExtensions
  *   { k, total, commits: subjects of the slice's commits, changed: files the slice changed,
  *     checks: [{ name, ok, output }] for the commands the workflow ran (checkpoint, full gate) }
  */
-export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, slice = null, allowWorkflows = process.env.ALLOW_WORKFLOWS === "1" }) {
+export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, slice = null, allowWorkflows = process.env.ALLOW_WORKFLOWS === "1", prOnlyChecks = null }) {
   const errors = [];
   const result = { phase, ok: false, errors, questionsForReviewer: "" };
   const dir = `docs/qrspi/${issueNumber}`;
@@ -82,6 +83,10 @@ export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, s
     errors.push(`unknown phase "${phase}"`);
     return result;
   }
+
+  const prOnly = () => prOnlyChecks ?? loadConfig().prOnlyChecks;
+  const prOnlyError = (where, cmd) =>
+    `${where} runs \`${cmd}\` whole, but it is a PR-only check (\`prOnlyChecks\`): ci runs it once on the PR. Run only what the slice touches (\`${cmd} -- <files>\`) or leave it out`;
 
   // Guardrails on what each phase may change (relative to the base branch).
   // S-56: an allow:workflows story's Implement may change the project's own workflows.
@@ -187,6 +192,10 @@ export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, s
         errors.push(`structure.md: slice ${s.n}'s checkpoint must be one command in backticks`);
       }
     });
+    // A PR-only check runs once, in ci on the PR; a checkpoint that runs it whole would run it every slice.
+    slices.forEach((s) => {
+      for (const hit of prOnlyHits(checkpointCommand(docs.structure, s.n), prOnly())) errors.push(prOnlyError(`structure.md: slice ${s.n}'s checkpoint`, hit));
+    });
     const proving = h2Sections(docs.structure).get("Proving the criteria");
     for (const c of auto) {
       if (!new RegExp(`\\b${c.id}\\b`).test(proving)) {
@@ -209,6 +218,15 @@ export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, s
       if (!steps.some((s) => new RegExp(`\\b${c.id}\\b`).test(s.text))) {
         errors.push(`plan.md: no step references ${c.id} (${c.text.slice(0, 60)})`);
       }
+    }
+    // Checked when the plan is written, not during Implement, so a story planned before the project
+    // set `prOnlyChecks` still finishes.
+    if (phase === "plan") {
+      steps.forEach((s) => {
+        for (const m of s.text.matchAll(/Verify:\s*`([^`]+)`/gi)) {
+          for (const hit of prOnlyHits(m[1], prOnly())) errors.push(prOnlyError(`plan.md step ${s.n}'s Verify`, hit));
+        }
+      });
     }
     const last = steps[steps.length - 1];
     const build = loadConfig().gates.build.replace(/\s+--if-present\b/, "");
