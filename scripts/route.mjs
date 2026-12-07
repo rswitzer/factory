@@ -6,6 +6,7 @@ import { isPaused } from "./is-paused.mjs";
 import { lintStoryAI } from "./lint-story.mjs";
 import { laneFor, pickNext } from "./next-story.mjs";
 import { finishLog } from "./log-comment.mjs";
+import { holdsPicker } from "./minutes.mjs";
 import {
   comment,
   completeStory,
@@ -80,6 +81,12 @@ async function lintResult(issue) {
 }
 
 function pick(why) {
+  if (holdsPicker()) {
+    // #30: the account's Actions minutes are nearly used up. Stories already started carry on (their
+    // dispatches name an issue and never come here); no new one starts, and nothing is labeled.
+    emit({}, `${why}; Actions minutes are at the warning level (see the "Actions minutes" issue), so no new story is picked`);
+    return;
+  }
   const open = ghJson(["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,labels"]);
   const cache = new Map();
   const isClosed = (n) => {

@@ -1,5 +1,5 @@
 // Visibility (S-55): one log comment per story, edited in place on every phase run, and a usage
-// summary when the story merges. The rows ride along in the comment as base64 JSON, so each run
+// summary when the story merges (with the Actions minutes the story's runs were billed, #30). The rows ride along in the comment as base64 JSON, so each run
 // re-renders the table without any other state.
 import { readFileSync, existsSync } from "node:fs";
 import { claudeResult, gh, ghJson } from "./lib.mjs";
@@ -63,7 +63,64 @@ export function summarize(rows) {
   return { runs: rows.length, minutes: Math.round(rows.reduce((s, r) => s + (r.minutes || 0), 0)), perPhase };
 }
 
+/**
+ * #30: the billed minutes of one run, from the run timing API's answer
+ * ({ billable: { UBUNTU: { total_ms, job_runs: [{ duration_ms }] } } }), or null when it isn't one.
+ * GitHub bills each job rounded up to a whole minute. A public repo's runs have nothing billable: 0.
+ */
+export function runMinutes(timing) {
+  const billable = timing?.billable;
+  if (!billable || typeof billable !== "object") return null;
+  const up = (ms) => (typeof ms === "number" && Number.isFinite(ms) && ms >= 0 ? Math.ceil(ms / 60000) : NaN);
+  let minutes = 0;
+  for (const os of Object.values(billable)) {
+    const jobs = Array.isArray(os?.job_runs) && os.job_runs.length ? os.job_runs.map((j) => j?.duration_ms) : [os?.total_ms];
+    for (const ms of jobs) minutes += up(ms);
+  }
+  return Number.isNaN(minutes) ? null : minutes;
+}
+
+/** The most runs a summary asks the timing API about; a story with more reports the newest. */
+const MAX_TIMED_RUNS = 60;
+
+/**
+ * #30: the Actions minutes billed for the runs in a story's log: { minutes, runs, of }, or null when
+ * the log links no runs. `timing(runId)` is the timing API. A run it can't read is left out (`runs`
+ * of `of`), and after two failures it stops asking: a token without the permission fails every time.
+ */
+export function actionsMinutes(rows, timing) {
+  const ids = [...new Set(rows.map((r) => /\/actions\/runs\/(\d+)/.exec(r.runUrl || "")?.[1]).filter(Boolean))];
+  if (!ids.length) return null;
+  let minutes = 0;
+  let runs = 0;
+  let failed = 0;
+  for (const id of ids.slice(-MAX_TIMED_RUNS)) {
+    let m;
+    try {
+      m = runMinutes(timing(id));
+    } catch {
+      m = null;
+    }
+    if (m == null) {
+      failed += 1;
+      if (failed >= 2) break;
+      continue;
+    }
+    minutes += m;
+    runs += 1;
+  }
+  return { minutes, runs, of: ids.length };
+}
+
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+/** #30: the summary's Actions minutes line. A summary written before #30 has none. */
+function actionsLine(actions) {
+  if (actions === undefined) return [];
+  if (!actions || !actions.runs) return ["", "Actions minutes billed for these runs: not reported."];
+  const part = actions.runs < actions.of ? `, from ${actions.runs} of ${actions.of} runs (the timing of the rest could not be read)` : "";
+  return ["", `Actions minutes billed for these runs: ${actions.minutes}${part}.`];
+}
 
 export function renderLog({ rows, summary }) {
   const tok = (u) => (u && u.input != null ? `${fmt(u.input)} / ${fmt(u.output)}` : "not reported");
@@ -75,7 +132,7 @@ export function renderLog({ rows, summary }) {
     out.push(`| ${i + 1} | ${phase} | ${r.attempt} | ${r.ok ? "ok" : "failed"} | ${Math.round(r.minutes || 0)} | ${r.model ? `\`${r.model}\`` : "—"} | ${turns} | ${tok(r.usage)} | ${usd(r.usage?.cost)} | [run](${r.runUrl}) |`);
   });
   if (summary) {
-    out.push("", "### Usage at merge", "", `${summary.runs} runs, ${summary.minutes} minutes in all.`, "", "| Phase | Runs | Minutes | Turns | Tokens in / out | Cost |", "|---|---|---|---|---|---|");
+    out.push("", "### Usage at merge", "", `${summary.runs} runs, ${summary.minutes} minutes in all.`, ...actionsLine(summary.actions), "", "| Phase | Runs | Minutes | Turns | Tokens in / out | Cost |", "|---|---|---|---|---|---|");
     for (const [phase, p] of Object.entries(summary.perPhase)) {
       out.push(`| ${phase} | ${p.runs} | ${Math.round(p.minutes)} | ${p.reported ? p.turns : "not reported"} | ${p.tokens ? `${fmt(p.input)} / ${fmt(p.output)}` : "not reported"} | ${p.costed ? `$${p.cost.toFixed(2)}` : "not reported"} |`);
     }
@@ -103,12 +160,15 @@ export function logRun(n, row, { api = ghJson, run = gh } = {}) {
   write(n, existing, renderLog(data), run);
 }
 
+/** #30: one run's timing, from the run timing API. Read only at merge, once per run. */
+const runTiming = (id) => ghJson(["api", `repos/{owner}/{repo}/actions/runs/${id}/timing`]);
+
 /** At merge: add the usage summary to the log comment. */
-export function finishLog(n, { api = ghJson, run = gh } = {}) {
+export function finishLog(n, { api = ghJson, run = gh, timing = runTiming } = {}) {
   const existing = findLog(n, api);
   if (!existing) return;
   const data = parseLog(existing.body);
-  data.summary = summarize(data.rows);
+  data.summary = { ...summarize(data.rows), actions: actionsMinutes(data.rows, timing) };
   write(n, existing, renderLog(data), run);
 }
 

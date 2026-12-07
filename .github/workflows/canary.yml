@@ -31,6 +31,9 @@ on:
       # #25: the story linter's judge and its evals call the model. Without it the canary's lint check and evals fail.
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
+      # #30: optional. The owner's token that may read the account's Actions usage (scripts/minutes.mjs).
+      FACTORY_BILLING_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -90,6 +93,19 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           token: ${{ steps.app-token.outputs.token }}
+      # #30: the weekly minutes check, so the owner is warned even in a week with no factory run. It only
+      # warns here: the canaries run either way. It can't fail the job.
+      - name: Check Actions minutes
+        if: steps.pause.outputs.paused != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_BILLING_TOKEN: ${{ secrets.FACTORY_BILLING_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          FACTORY_BOT: ${{ inputs.bot_login }}
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/minutes.mjs"
       # #25: the story linter's judge calls `claude -p` (no tools). Pinned exact, and published more than 7 days ago.
       - name: Install the Claude CLI for the story linter
         if: steps.pause.outputs.paused != 'true'

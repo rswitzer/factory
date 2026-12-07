@@ -37,6 +37,12 @@ export const DEFAULTS = {
   // #26: how many times Review may send a story back to Implement before the owner is asked. Fewer
   // rounds are used when a round makes no progress; 1 is the single fix round there was before.
   reviewRounds: 3,
+  // #30: the minutes check (minutes.mjs). The usage report has no quota in it, so the account's included
+  // minutes are set here; 0 means no check. At minutesWarnPercent of them the owner is warned and the
+  // picker starts no new story. minutesPauseSwitch also sets FACTORY_PAUSED, which needs a token that may.
+  minutesWarnPercent: 80,
+  minutesIncluded: 0,
+  minutesPauseSwitch: false,
 };
 
 /** The smallest gap allowed between the job limit and the Claude limit (checks plus screenshots). */
@@ -117,6 +123,14 @@ export function validateConfig(obj) {
   if ("reviewRounds" in obj && (!Number.isInteger(obj.reviewRounds) || obj.reviewRounds < 1 || obj.reviewRounds > MAX_REVIEW_ROUNDS)) {
     errors.push(`reviewRounds must be a whole number of fix rounds from 1 to ${MAX_REVIEW_ROUNDS}`);
   }
+  // #30
+  if ("minutesWarnPercent" in obj && (!Number.isInteger(obj.minutesWarnPercent) || obj.minutesWarnPercent < 1 || obj.minutesWarnPercent > 100)) {
+    errors.push("minutesWarnPercent must be a whole number from 1 to 100");
+  }
+  if ("minutesIncluded" in obj && (!Number.isInteger(obj.minutesIncluded) || obj.minutesIncluded < 0)) {
+    errors.push("minutesIncluded must be a whole number of minutes, 0 or more (0 means no check)");
+  }
+  if ("minutesPauseSwitch" in obj && typeof obj.minutesPauseSwitch !== "boolean") errors.push("minutesPauseSwitch must be true or false");
   return errors;
 }
 

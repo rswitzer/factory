@@ -1,0 +1,8 @@
+{
+  "usageItems": [
+    { "date": "2026-11-03T00:00:00Z", "product": "Actions", "sku": "Actions Linux", "quantity": 1400, "unitType": "minutes", "pricePerUnit": 0.008, "grossAmount": 11.2, "discountAmount": 11.2, "netAmount": 0, "repositoryName": "the-owner/site" },
+    { "date": "2026-11-20T00:00:00Z", "product": "Actions", "sku": "Actions Linux", "quantity": 1000, "unitType": "minutes", "pricePerUnit": 0.008, "grossAmount": 8, "discountAmount": 8, "netAmount": 0, "repositoryName": "the-owner/other" },
+    { "date": "2026-11-20T00:00:00Z", "product": "Actions", "sku": "Actions storage", "quantity": 12, "unitType": "GigabyteHours", "pricePerUnit": 0.0003, "grossAmount": 0.01, "discountAmount": 0.01, "netAmount": 0, "repositoryName": "the-owner/site" },
+    { "date": "2026-11-20T00:00:00Z", "product": "Copilot", "sku": "Copilot Premium Request", "quantity": 50, "unitType": "requests", "pricePerUnit": 0.04, "grossAmount": 2, "discountAmount": 2, "netAmount": 0 }
+  ]
+}

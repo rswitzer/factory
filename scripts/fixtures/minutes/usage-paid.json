@@ -1,0 +1,6 @@
+{
+  "usageItems": [
+    { "date": "2026-11-03T00:00:00Z", "product": "Actions", "sku": "Actions Linux", "quantity": 3000, "unitType": "minutes", "pricePerUnit": 0.008, "grossAmount": 24, "discountAmount": 24, "netAmount": 0, "repositoryName": "the-owner/site" },
+    { "date": "2026-11-28T00:00:00Z", "product": "Actions", "sku": "Actions Linux", "quantity": 500, "unitType": "minutes", "pricePerUnit": 0.008, "grossAmount": 4, "discountAmount": 0, "netAmount": 4, "repositoryName": "the-owner/site" }
+  ]
+}

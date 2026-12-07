@@ -82,6 +82,29 @@ The Claude step also has a turn limit, `limits.maxTurns` (default 120, from 20 t
 - **"port … is already used" in the checks.** A session killed at its limit left a test server running. List the port in `testPorts` and the workflow frees it before the checks.
 - **Code is green but the story is `blocked`.** Run `ci` on the story branch by hand (`gh workflow run ci.yml --ref story/<n>-…`). If it passes, the failures were the limits: rerun the phase with notes saying the work is done, e.g. `gh workflow run factory.yml -f issue=<n> -f phase=implement -f slice=<k> -f attempt=1 -f notes="…"`.
 
+## Jobs aren't starting
+Every job fails within seconds and runs no step. This goes for the factory, the watchdog and `ci`. The run page shows this annotation (#30):
+
+> The job was not started because recent account payments have failed or your spending limit needs to be increased.
+
+The account has used its included Actions minutes and its budget for more is zero or spent, or a payment failed. A private repo's runs use the minutes; a public repo's don't. No job runs, so the factory can't report it: a story sits `in-progress` with no run going, and the watchdog can't run either.
+
+1. **Confirm it.** `gh run list --limit 5`, then open a failed run in Actions and read the annotation.
+2. **Fix the billing.** In GitHub, click your picture → Settings → Billing and licensing. The overview shows the Actions minutes used this month. Raise the spending limit for Actions under "Budgets and alerts", and fix a failed payment under "Payment information". For an organization, use the organization's Settings → Billing and licensing. GitHub has moved these pages before; look for the Actions budget. The included minutes start again each month.
+3. **Check that jobs start again:** `gh workflow run reconcile.yml`, then `gh run list --limit 3`.
+4. **Resume the story.** The watchdog starts a phase again only when its run was cancelled. A run that was refused for billing failed, so nothing starts it again, and after 45 minutes the watchdog labels the story `blocked`. The story's "Last phase start" comment says which phase, slice and attempt was started last and never ran. Start that one again by hand:
+
+```sh
+gh workflow run factory.yml -f issue=<n> -f phase=<phase> -f slice=<k> -f attempt=<next attempt>
+```
+
+`<next attempt>` is the attempt in the "Last phase start" comment: one more than the last attempt in the story's log comment when it was a retry that never started. Leave `-f slice` out for every phase but Implement. The run takes `blocked` off. If the notes of the lost run matter, add `-f notes="…"`, or comment `/revise <notes>` instead, which reruns the phase from attempt 1.
+
+**The warning before it happens.** The factory can warn you first. See "The minutes check" in `docs/factory.md`: it needs `minutesIncluded` in the project's `.github/factory.config.json` and the `FACTORY_BILLING_TOKEN` secret. At the warning level it writes to an issue named "Actions minutes" and stops picking new stories; stories already started carry on. It picks again when usage is back under the level, or when you raise `minutesWarnPercent`. If you set `minutesPauseSwitch`, it also set `FACTORY_PAUSED`: resume as in "Pause and resume the factory".
+
+- **The warning never comes.** Open a route run's "Check Actions minutes" step. It prints one line: what it read, or why it couldn't (`minutesIncluded` not set, no `FACTORY_BILLING_TOKEN`, or GitHub's refusal, which means the token lacks a permission listed in `docs/security.md`).
+- **The warning is wrong and the factory picks nothing.** Set `minutesIncluded` to `0` in the config on the default branch. That turns the check off.
+
 ## Rotate CLAUDE_CODE_OAUTH_TOKEN and the App key
 **Subscription token** (the watchdog says "subscription token expired"):
 

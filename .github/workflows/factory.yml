@@ -36,6 +36,9 @@ on:
         required: true
       FACTORY_WF_APP_PRIVATE_KEY:
         required: false
+      # #30: optional. The owner's token that may read the account's Actions usage (scripts/minutes.mjs).
+      FACTORY_BILLING_TOKEN:
+        required: false
 
 # GITHUB_TOKEN only checks out code; everything that writes uses the App token.
 permissions:
@@ -130,6 +133,8 @@ jobs:
         with:
           app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          # #30: read, for the run timings in a story's usage summary at merge. The App already has Actions.
+          permission-actions: read
           permission-contents: read
           permission-issues: write
           permission-pull-requests: read
@@ -143,6 +148,17 @@ jobs:
         if: steps.pause.outputs.paused != 'true'
         run: |
           "$FACTORY_NODE" "$FACTORY_DIR/scripts/limits.mjs"
+      # #30: warn before the account's Actions minutes run out, and hold the picker when they nearly have.
+      # It does nothing without the optional FACTORY_BILLING_TOKEN secret, and it can't fail the job.
+      - name: Check Actions minutes
+        id: minutes
+        if: steps.pause.outputs.paused != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FACTORY_BILLING_TOKEN: ${{ secrets.FACTORY_BILLING_TOKEN }}
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/minutes.mjs"
       # #25: the story linter's judge calls `claude -p` (no tools). Pinned exact, and published more than 7 days ago.
       - name: Install the Claude CLI for the story linter
         if: steps.pause.outputs.paused != 'true'
@@ -151,6 +167,8 @@ jobs:
         if: steps.pause.outputs.paused != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          # #30: `true` when the minutes check says to start no new story.
+          FACTORY_MINUTES_HOLD: ${{ steps.minutes.outputs.hold }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           "$FACTORY_NODE" "$FACTORY_DIR/scripts/route.mjs"
