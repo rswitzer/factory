@@ -40,6 +40,12 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+      # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
+      # image's default or the project's .nvmrc; FACTORY_NODE keeps them on it for the whole job.
+      - name: Set up the factory's Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -49,12 +55,14 @@ jobs:
           dir="$RUNNER_TEMP/factory"
           git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
           echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "FACTORY_NODE=$(node -p process.execPath)" >> "$GITHUB_ENV"
           echo "factory: $repo@$sha"
       - name: Pause switch
         id: pause
         env:
           FACTORY_PAUSED: ${{ inputs.paused }}
-        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/is-paused.mjs"
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token
@@ -72,10 +80,6 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.pause.outputs.paused != 'true'
-        with:
-          node-version: 24
       - name: Reconcile
         if: steps.pause.outputs.paused != 'true'
         env:
@@ -83,4 +87,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           FACTORY_PAUSED: ${{ inputs.paused }}
-        run: node "$FACTORY_DIR/scripts/reconcile.mjs"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/reconcile.mjs"

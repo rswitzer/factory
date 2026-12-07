@@ -89,6 +89,12 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+      # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
+      # image's default or the project's .nvmrc; FACTORY_NODE keeps them on it for the whole job.
+      - name: Set up the factory's Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -98,12 +104,14 @@ jobs:
           dir="$RUNNER_TEMP/factory"
           git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
           echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "FACTORY_NODE=$(node -p process.execPath)" >> "$GITHUB_ENV"
           echo "factory: $repo@$sha"
       - name: Pause switch
         id: pause
         env:
           FACTORY_PAUSED: ${{ inputs.paused }}
-        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/is-paused.mjs"
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token
@@ -119,14 +127,11 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.pause.outputs.paused != 'true'
-        with:
-          node-version: 24
       - name: Read the time limits
         id: limits
         if: steps.pause.outputs.paused != 'true'
-        run: node "$FACTORY_DIR/scripts/limits.mjs"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/limits.mjs"
       # #25: the story linter's judge calls `claude -p` (no tools). Pinned exact, and published more than 7 days ago.
       - name: Install the Claude CLI for the story linter
         if: steps.pause.outputs.paused != 'true'
@@ -136,7 +141,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: node "$FACTORY_DIR/scripts/route.mjs"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/route.mjs"
 
   phase:
     needs: route
@@ -161,6 +167,12 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+      # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
+      # image's default or the project's .nvmrc; FACTORY_NODE keeps them on it for the whole job.
+      - name: Set up the factory's Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -170,12 +182,14 @@ jobs:
           dir="$RUNNER_TEMP/factory"
           git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
           echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "FACTORY_NODE=$(node -p process.execPath)" >> "$GITHUB_ENV"
           echo "factory: $repo@$sha"
       - name: Pause switch
         id: pause
         env:
           FACTORY_PAUSED: ${{ inputs.paused }}
-        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/is-paused.mjs"
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token
@@ -220,14 +234,13 @@ jobs:
           git config user.name "factory[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # The project's .nvmrc sets the Node for its own install, build, gates and tests (on PATH from here).
+      # The factory's scripts and hooks stay on FACTORY_NODE.
+      - name: Use the project's Node version
         if: steps.pause.outputs.paused != 'true' && (hashFiles('.nvmrc') != '')
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.pause.outputs.paused != 'true' && (hashFiles('.nvmrc') == '')
-        with:
-          node-version: 24
 
       - name: Prepare the phase
         if: steps.pause.outputs.paused != 'true'
@@ -237,7 +250,8 @@ jobs:
           FACTORY_NOTES: ${{ needs.route.outputs.notes }}
           FACTORY_MODEL: ${{ needs.route.outputs.model }}
           SLICE: ${{ needs.route.outputs.slice }}
-        run: node "$FACTORY_DIR/scripts/phase.mjs" prepare "$ISSUE" "$PHASE" "$ATTEMPT"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/phase.mjs" prepare "$ISSUE" "$PHASE" "$ATTEMPT"
 
       # S-56: only for Implement of an allow:workflows story the owner labeled. The second App has
       # `workflows: write`; the first never does.
@@ -266,8 +280,8 @@ jobs:
         run: |
           base="origin/${STORY_BASE:-$BASE_BRANCH}"
           git worktree add --detach .base-src "$base"
-          build=$(node "$FACTORY_DIR/scripts/config.mjs" get gates.build)
-          out=$(node "$FACTORY_DIR/scripts/config.mjs" get buildDir)
+          build=$("$FACTORY_NODE" "$FACTORY_DIR/scripts/config.mjs" get gates.build)
+          out=$("$FACTORY_NODE" "$FACTORY_DIR/scripts/config.mjs" get buildDir)
           (cd .base-src && npm ci --no-audit --no-fund && bash -c "$build")
           rm -rf .base-dist && mv ".base-src/$out" .base-dist
           git worktree remove --force .base-src
@@ -281,7 +295,7 @@ jobs:
         id: hooks
         run: |
           out="$RUNNER_TEMP/factory-settings.json"
-          sed "s#\${CLAUDE_PLUGIN_ROOT}#$FACTORY_DIR#g" "$FACTORY_DIR/hooks/hooks.json" > "$out"
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/hook-settings.mjs" "$out"
           echo "path=$out" >> "$GITHUB_OUTPUT"
 
       - name: Note when the Claude step starts
@@ -382,7 +396,8 @@ jobs:
           FACTORY_CLAUDE_MINUTES: ${{ needs.route.outputs.claude_minutes }}
           SLICE: ${{ steps.prep.outputs.slice }}
           ALLOW_WORKFLOWS: ${{ steps.prep.outputs.allow_workflows == 'true' && '1' || '' }}
-        run: node "$FACTORY_DIR/scripts/phase.mjs" verify "$ISSUE" "$PHASE" "$ATTEMPT"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/phase.mjs" verify "$ISSUE" "$PHASE" "$ATTEMPT"
 
       - name: Screenshots
         if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && steps.verify.outputs.ok == 'true' && hashFiles('package.json') != '')
@@ -404,7 +419,7 @@ jobs:
       - name: Does the story change pages?
         id: pages
         if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && steps.verify.outputs.ok == 'true' && steps.prep.outputs.last_slice == 'true')
-        run: echo "changed=$(node "$FACTORY_DIR/scripts/screenshot-pr.mjs" changed "origin/${STORY_BASE:-$BASE_BRANCH}")" >> "$GITHUB_OUTPUT"
+        run: echo "changed=$("$FACTORY_NODE" "$FACTORY_DIR/scripts/screenshot-pr.mjs" changed "origin/${STORY_BASE:-$BASE_BRANCH}")" >> "$GITHUB_OUTPUT"
 
       - name: Baseline screenshots from .base-dist
         if: steps.pause.outputs.paused != 'true' && (steps.pages.outputs.changed == 'true' && hashFiles('.base-dist/index.html') != '' && hashFiles('screenshots/**') != '')
@@ -419,7 +434,8 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: node "$FACTORY_DIR/scripts/screenshot-pr.mjs" publish "$ISSUE"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/screenshot-pr.mjs" publish "$ISSUE"
 
       - name: Advance the story
         if: steps.pause.outputs.paused != 'true' && (always() && steps.prep.outcome == 'success')
@@ -434,7 +450,8 @@ jobs:
           FACTORY_CHECK_MINUTES: ${{ needs.route.outputs.check_minutes }}
           # S-55: turns and tokens for the story's log comment.
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
-        run: node "$FACTORY_DIR/scripts/phase.mjs" advance "$ISSUE" "$PHASE" "$ATTEMPT"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/phase.mjs" advance "$ISSUE" "$PHASE" "$ATTEMPT"
 
   # Autopilot (ADR-014): wait for ci on the story PR, then merge it into the base branch.
   merge:
@@ -451,6 +468,12 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+      # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
+      # image's default or the project's .nvmrc; FACTORY_NODE keeps them on it for the whole job.
+      - name: Set up the factory's Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -460,12 +483,14 @@ jobs:
           dir="$RUNNER_TEMP/factory"
           git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
           echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "FACTORY_NODE=$(node -p process.execPath)" >> "$GITHUB_ENV"
           echo "factory: $repo@$sha"
       - name: Pause switch
         id: pause
         env:
           FACTORY_PAUSED: ${{ inputs.paused }}
-        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/is-paused.mjs"
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token
@@ -482,16 +507,13 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.pause.outputs.paused != 'true'
-        with:
-          node-version: 24
       - name: Merge once ci passes
         if: steps.pause.outputs.paused != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ISSUE: ${{ needs.route.outputs.issue }}
-        run: node "$FACTORY_DIR/scripts/automerge.mjs" "$ISSUE"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/automerge.mjs" "$ISSUE"
 
   # S-47: a story PR's screenshots branch goes when the PR closes. Pushes to screenshots/* start no workflow.
   screenshots-cleanup:
@@ -504,6 +526,12 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+      # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
+      # image's default or the project's .nvmrc; FACTORY_NODE keeps them on it for the whole job.
+      - name: Set up the factory's Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Check out the factory
         run: |
           # #100: a reusable workflow can't see its own ref, so read it from the job's OIDC token.
@@ -513,12 +541,14 @@ jobs:
           dir="$RUNNER_TEMP/factory"
           git init -q "$dir" && git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" && git -C "$dir" checkout -q FETCH_HEAD
           echo "FACTORY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "FACTORY_NODE=$(node -p process.execPath)" >> "$GITHUB_ENV"
           echo "factory: $repo@$sha"
       - name: Pause switch
         id: pause
         env:
           FACTORY_PAUSED: ${{ inputs.paused }}
-        run: node "$FACTORY_DIR/scripts/is-paused.mjs"
+        run: |
+          "$FACTORY_NODE" "$FACTORY_DIR/scripts/is-paused.mjs"
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token

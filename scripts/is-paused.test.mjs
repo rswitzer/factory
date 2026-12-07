@@ -37,7 +37,7 @@ test("is-paused: `true` in any case pauses; anything else or unset runs; always 
   assert.equal(isPaused(undefined), false);
 });
 
-test("workflows: every job checks out the factory, runs the pause switch, and guards every later step", () => {
+test("workflows: every job sets up the factory's Node, checks out the factory, runs the pause switch, and guards every later step", () => {
   for (const file of ["factory.yml", "reconcile.yml", "canary.yml"]) {
     const yml = readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
     const jobs = yml.split("\njobs:\n")[1].split(/\n(?=  [a-z][\w-]*:\n)/);
@@ -47,11 +47,13 @@ test("workflows: every job checks out the factory, runs the pause switch, and gu
       const all = job.split(/\n(?=      - )/).slice(1);
       // S-53: Harden-Runner (egress audit) comes first, with no secret and no condition.
       assert.match(all[0], /name: Harden the runner\n\s+uses: step-security\/harden-runner@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+egress-policy: audit/, `${file} ${name}: Harden-Runner first`);
-      const steps = all.slice(1);
-      // #100: the first step checks out this repo at the caller's pinned commit (OIDC), and does nothing else.
-      assert.match(steps[0], /name: Check out the factory\n\s+run: \|[\s\S]*job_workflow_sha[\s\S]*FACTORY_DIR=\$dir/, `${file} ${name}: first step`);
-      assert.doesNotMatch(steps[0], /\n\s+(uses|env):/, `${file} ${name}: first step uses no action or secret`);
-      assert.match(steps[1], /name: Pause switch\n\s+id: pause[\s\S]*FACTORY_PAUSED: \$\{\{ inputs\.paused \}\}[\s\S]*node "\$FACTORY_DIR\/scripts\/is-paused\.mjs"/, `${file} ${name}: second step`);
+      // The factory's Node comes next, before any step runs node, with no condition and no secret.
+      assert.match(all[1], /name: Set up the factory's Node\n\s+uses: actions\/setup-node@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+node-version: \d+\n?$/, `${file} ${name}: the factory's Node second`);
+      const steps = all.slice(2);
+      // #100: then it checks out this repo at the caller's pinned commit (OIDC), and does nothing else but note the factory's Node.
+      assert.match(steps[0], /name: Check out the factory\n\s+run: \|[\s\S]*job_workflow_sha[\s\S]*FACTORY_DIR=\$dir[\s\S]*FACTORY_NODE=\$\(node -p process\.execPath\)/, `${file} ${name}: checkout step`);
+      assert.doesNotMatch(steps[0], /\n\s+(uses|env):/, `${file} ${name}: checkout step uses no action or secret`);
+      assert.match(steps[1], /name: Pause switch\n\s+id: pause[\s\S]*FACTORY_PAUSED: \$\{\{ inputs\.paused \}\}[\s\S]*"\$FACTORY_NODE" "\$FACTORY_DIR\/scripts\/is-paused\.mjs"/, `${file} ${name}: pause step`);
       for (const step of steps.slice(2)) assert.match(step, /\n\s+if: steps\.pause\.outputs\.paused != 'true'/, `${file} ${name}: unguarded step ${step.split("\n")[0]}`);
     }
   }
