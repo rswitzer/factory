@@ -17,7 +17,8 @@ import { refuseReason } from "./allow-workflows.mjs";
 import { ghJson, isAutopilot, isClosedState, labelNames, parseBlockedBy, parseTargetBranch, setOutput, targetError } from "./lib.mjs";
 
 // `canary`: factory evals (S-61) are started by canary.yml, never by the picker.
-const EXCLUDE = new Set(["in-progress", "in-review", "blocked", "manual", "done", "canary"]);
+// `factory-minutes`: the factory's own Actions minutes warning (#30) is not a story, whatever else it is labeled.
+const EXCLUDE = new Set(["in-progress", "in-review", "blocked", "manual", "done", "canary", "factory-minutes"]);
 
 /** Whether the lock holder is waiting, so the next story may run ahead (Questions and Research only). */
 export function holderWaits(issue) {

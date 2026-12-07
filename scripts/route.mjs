@@ -82,8 +82,9 @@ async function lintResult(issue) {
 
 function pick(why) {
   if (holdsPicker()) {
-    // #30: the account's Actions minutes are nearly used up. Stories already started carry on (their
-    // dispatches name an issue and never come here); no new one starts, and nothing is labeled.
+    // #30: the account's Actions minutes are nearly used up. Stories in progress carry on (their
+    // dispatches name an issue and never come here); no new one starts, a parked run-ahead story
+    // waits (it continues through here), and nothing is labeled.
     emit({}, `${why}; Actions minutes are at the warning level (see the "Actions minutes" issue), so no new story is picked`);
     return;
   }
