@@ -38,7 +38,7 @@ gh workflow run deploy.yml -f ref=<sha>
 ## Recover a stuck story
 A story's state is its labels: `in-progress` is the lock, one `phase:*` label says where it is, and `blocked`, `needs-clarification`, `awaiting-approval` or `in-review` say who it's waiting for.
 - **`blocked` after 3 failed attempts, by the watchdog, or by Review:** read the linked run and the `Action needed:` comment, fix the cause, then comment `/revise <notes>` on the issue. That reruns the current phase and removes `blocked`.
-- **`in-progress` but nothing is running:** the watchdog labels it `blocked` after 45 minutes. To act sooner, comment `/revise continue` to rerun the phase, or rerun one phase by hand:
+- **`in-progress` but nothing is running:** if the run that should have started the phase was cancelled before it did anything (Actions shows it cancelled with no job run), the watchdog starts the phase again after 10 minutes, once, and comments on the story. Otherwise the watchdog labels it `blocked` after 45 minutes. To act sooner, comment `/revise continue` to rerun the phase, or rerun one phase by hand:
 
 ```sh
 gh workflow run factory.yml -f issue=<n> -f phase=<questions|research|design|structure|plan|implement|review> -f attempt=1

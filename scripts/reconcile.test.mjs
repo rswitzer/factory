@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { isClosedState } from "./lib.mjs";
 import { pickNext } from "./next-story.mjs";
-import { classifyFailure, issueFromLog, MARK, planReconcile } from "./reconcile.mjs";
+import { classifyFailure, findDroppedDispatch, issueFromLog, MARK, planReconcile } from "./reconcile.mjs";
 
 const NOW = Date.parse("2026-11-28T08:00:00Z");
 const min = (m) => NOW - m * 60000;
@@ -209,6 +209,78 @@ test("reconcile.yml: reusable, one at a time", () => {
   assert.match(yml, /on:\n {2}workflow_call:/);
   assert.match(yml, /concurrency:\n\s+group: reconcile/);
   assert.match(yml, /"\$FACTORY_NODE" "\$FACTORY_DIR\/scripts\/reconcile\.mjs"/);
-  const factory = readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");
-  assert.match(factory, /group: factory-route/);
+  // The route job's own groups are tested in route-lanes.test.mjs (#37).
+});
+
+// ---- #37: a phase dispatch dropped while it waited for a lane ----
+
+const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/reconcile/${name}`, import.meta.url), "utf8"));
+
+test("dropped dispatch: the newest dispatch, cancelled before any phase step ran, is found", () => {
+  const { runs, jobs } = fixture("dropped-dispatch.json");
+  const jobsOf = (id) => jobs[id] || [];
+  // Six label events arrived after the dispatch; they don't hide it.
+  assert.deepEqual(findDroppedDispatch({ runs, jobsOf }), { endedAt: Date.parse("2026-11-30T03:38:41Z"), url: "https://github.com/o/r/actions/runs/46348382299" });
+  // A newer dispatch exists: the story moved on.
+  const newer = { databaseId: 9, event: "workflow_dispatch", status: "completed", conclusion: "success", createdAt: "2026-11-30T03:50:00Z", updatedAt: "2026-11-30T03:55:00Z" };
+  assert.equal(findDroppedDispatch({ runs: [...runs, newer], jobsOf }), null);
+  // Still waiting, or it finished: not dropped.
+  for (const change of [{ status: "pending", conclusion: null }, { conclusion: "failure" }, { conclusion: "success" }]) {
+    assert.equal(findDroppedDispatch({ runs: runs.map((r) => (r.databaseId === 46348382299 ? { ...r, ...change } : r)), jobsOf }), null, JSON.stringify(change));
+  }
+  // Cancelled while the phase was working (a time limit, or the owner): the phase did start.
+  const worked = [{ name: "factory / route", steps: [{ conclusion: "success" }] }, { name: "factory / phase", steps: [{ conclusion: "success" }, { conclusion: "cancelled" }] }];
+  assert.equal(findDroppedDispatch({ runs, jobsOf: () => worked }), null);
+  // Route ran, then the phase job was cancelled while it waited for its own lane: dropped too.
+  const waited = [{ name: "factory / route", steps: [{ conclusion: "success" }] }, { name: "factory / phase", steps: [] }];
+  assert.ok(findDroppedDispatch({ runs, jobsOf: () => waited }));
+  assert.equal(findDroppedDispatch({ runs: [], jobsOf }), null);
+});
+
+test("dropped dispatch: after 10 minutes the phase is dispatched again, once, then the story is blocked", () => {
+  const dropped = { endedAt: min(12), url: "https://github.com/o/r/actions/runs/1" };
+  const { args, comments } = base([issue(188, ["in-progress", "phase:structure"]), issue(191, ["ready", "autopilot"])], { lastRunEndedAt: min(11), dropped });
+  const actions = planReconcile(args);
+  assert.deepEqual(actions.find((a) => a.op === "dispatch"), { op: "dispatch", n: 188, phase: "structure" });
+  const note = actions.find((a) => a.op === "comment" && a.n === 188);
+  assert.match(note.body, /`structure` was cancelled before it did anything \(https:\/\/github\.com\/o\/r\/actions\/runs\/1\), so the watchdog has started it again/);
+  assert.ok(!actions.some((a) => a.op === "edit" && a.n === 188), "not blocked on the first drop");
+
+  // The new dispatch is dropped as well: no third try.
+  apply(actions, args.issues, comments);
+  const again = planReconcile({ ...args, dropped: { endedAt: min(10), url: "" } });
+  assert.ok(!again.some((a) => a.op === "dispatch"));
+  assert.deepEqual(again.find((a) => a.op === "edit" && a.n === 188), { op: "edit", n: 188, add: ["blocked"], remove: [], assignee: "the-owner" });
+  assert.match(again.find((a) => a.op === "comment").body, /^Action needed: the factory run for `structure` was cancelled before it did anything, for the second time/);
+
+  // A later phase gets its own one try.
+  const later = base([issue(188, ["in-progress", "phase:plan"])], { dropped });
+  later.comments[188] = [{ body: MARK("redispatch:structure") }];
+  assert.deepEqual(planReconcile(later.args).find((a) => a.op === "dispatch"), { op: "dispatch", n: 188, phase: "plan" });
+});
+
+test("dropped dispatch: not before 10 minutes, not while a run is going, not at a gate, not without one clear story", () => {
+  const dropped = { endedAt: min(12), url: "" };
+  const story = () => issue(188, ["in-progress", "phase:structure"]);
+  const none = (issues, extra) => assert.deepEqual(planReconcile(base(issues, { lastRunEndedAt: min(11), dropped, ...extra }).args).filter((a) => a.op !== "edit" || a.add.includes("blocked")), []);
+  none([story()], { dropped: { endedAt: min(9), url: "" } });
+  none([story()], { activeRuns: 1 });
+  none([story()], { dropped: null });
+  none([issue(188, ["in-progress", "phase:design", "awaiting-approval"])]);
+  none([issue(188, ["in-progress", "phase:structure", "blocked"])]);
+  // Two stories hold the lock (drift): the cancelled run doesn't say which it was for, so the stall rule decides.
+  none([story(), issue(189, ["in-progress", "phase:plan"])]);
+  // Just picked, no phase label yet: nothing to dispatch.
+  none([issue(188, ["in-progress"])]);
+  // A canary is canary.yml's.
+  none([issue(188, ["in-progress", "phase:structure", "canary"])]);
+  // The wait for ci has no phase label; its dispatch is `ci` (the router turns that into `merge` on autopilot).
+  const wait = planReconcile(base([issue(188, ["in-progress", "in-review", "autopilot"])], { lastRunEndedAt: min(11), dropped }).args);
+  assert.deepEqual(wait.find((a) => a.op === "dispatch"), { op: "dispatch", n: 188, phase: "ci" });
+});
+
+test("dropped dispatch: reconcile.yml's token can start a run, and the CLI dispatches", () => {
+  assert.match(readFileSync(new URL("../.github/workflows/reconcile.yml", import.meta.url), "utf8"), /permission-actions: write/);
+  const src = readFileSync(new URL("./reconcile.mjs", import.meta.url), "utf8");
+  assert.match(src, /dispatch\(\{ issue: a\.n, phase: a\.phase \}\)/);
 });

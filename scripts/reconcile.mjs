@@ -8,14 +8,18 @@
 //      not waiting at a gate -> blocked, assigned to the owner, "Action needed:" comment.
 //   2. Auth failure in the factory run that just finished (expired subscription token in the Claude
 //      step, or the App token step failing) -> blocked, assigned, "Action needed:" comment.
-//   3. next-up: on every open manual story whose blockers are all closed; off everything else.
+//   3. Dropped dispatch (#37): the newest phase dispatch was cancelled before it did anything and the
+//      story has sat for REDISPATCH_MINUTES (default 10) -> the phase is dispatched again, once.
+//   4. next-up: on every open manual story whose blockers are all closed; off everything else.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { cleanupRepair } from "./cleanup-qrspi.mjs";
 import { isPaused } from "./is-paused.mjs";
-import { comment, editLabels, gh, ghJson, isCanary, isClosedState, labelNames, parseBlockedBy } from "./lib.mjs";
+import { comment, currentPhase, dispatch, editLabels, gh, ghJson, isCanary, isClosedState, labelNames, parseBlockedBy } from "./lib.mjs";
 
 export const STALL_MINUTES = 45;
+// #37: how long a story sits after its dispatch was cancelled before the watchdog starts the phase again.
+export const REDISPATCH_MINUTES = 10;
 // Labels that mean the story is waiting for someone, not stalled.
 export const WAITING = ["awaiting-approval", "needs-clarification", "in-review", "blocked"];
 /**
@@ -37,6 +41,11 @@ export const MESSAGES = {
   // The wait for ci has no phase label, so `/revise` can't rerun it; the dispatch can.
   "ci-stall": (minutes, phase = "ci") =>
     `Action needed: this story's PR is ready and the factory was waiting for \`ci\` on it, but no factory run has been going for ${minutes} minutes, so the wait has stalled (a cancelled or crashed run). It's \`blocked\` now. Look at the last factory run, then run the factory workflow with this issue's number and phase \`${phase}\` to wait again, or check \`ci\` on the PR and merge it yourself.`,
+  // #37: a note, not an "Action needed:": the watchdog has already started the phase again.
+  redispatch: (phase, url) =>
+    `The factory run that should have started ${phase === "ci" ? "the wait for `ci`" : `\`${phase}\``} was cancelled before it did anything${url ? ` (${url})` : ""}, so the watchdog has started it again. It does this once; if it happens again the story is \`blocked\` for you.`,
+  "dropped-again": (phase) =>
+    `Action needed: the factory run for ${phase === "ci" ? "the wait for `ci`" : `\`${phase}\``} was cancelled before it did anything, for the second time; the watchdog had already started it again once. It's \`blocked\` now. Look at the cancelled runs in Actions, then ${phase === "ci" ? "run the factory workflow with this issue's number and phase `ci` to wait again" : "comment `/revise continue` to rerun the phase"}.`,
   "claude-auth": () =>
     "Action needed: subscription token expired, run claude setup-token and update CLAUDE_CODE_OAUTH_TOKEN. The Claude step failed to authenticate (401). After updating the secret, comment `/revise continue` to rerun the phase.",
   "app-token": () =>
@@ -66,6 +75,25 @@ export function classifyFailure({ failedSteps = [], log = "" }) {
   return null;
 }
 
+/** Whether a job got as far as running a step. A job cancelled while it waited for its lane has none. */
+const jobRan = (job) => (job.steps || []).some((s) => s.conclusion === "success" || s.conclusion === "failure");
+
+/**
+ * The phase dispatch that was dropped, or null (#37). GitHub cancels a run that is waiting for a
+ * concurrency group when a newer one arrives, so a dispatch can be lost before any job starts.
+ * `runs`: recent factory runs [{ databaseId, event, status, conclusion, updatedAt, url }], any order;
+ * `jobsOf(id)`: that run's jobs. Only the newest dispatch counts: once a later one exists, the story has moved on.
+ * A run's inputs can't be read back, so the caller ties this to the one story that holds the lock.
+ */
+export function findDroppedDispatch({ runs, jobsOf }) {
+  const dispatches = runs.filter((r) => r.event === "workflow_dispatch").sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const last = dispatches[0];
+  if (!last || ACTIVE_RUN.has(last.status) || last.conclusion !== "cancelled") return null;
+  // A run cancelled while its phase was working is not a dropped dispatch: the phase started.
+  if (jobsOf(last.databaseId).some((j) => !/(^|\/ )route$/.test(j.name || "") && jobRan(j))) return null;
+  return { endedAt: Date.parse(last.updatedAt), url: last.url || "" };
+}
+
 const hasMark = (comments, kind) => (comments || []).some((c) => (c.body || "").includes(MARK(kind)));
 
 /**
@@ -73,9 +101,10 @@ const hasMark = (comments, kind) => (comments || []).some((c) => (c.body || "").
  * `issues`: open issues [{ number, body, labels }]; `closedNextUp`: closed issues still labeled next-up;
  * `activeRuns`: number of factory runs queued or running; `lastRunEndedAt`, `now`: ms since epoch;
  * `comments(n)`: the issue's comments; `failures`: [{ issue, kind }] from the run that just finished;
- * `isClosed(n)`: whether a blocker is closed. Returns [{ op: "edit", n, add, remove, assignee } | { op: "comment", n, body }].
+ * `isClosed(n)`: whether a blocker is closed; `dropped`: findDroppedDispatch's result (#37).
+ * Returns [{ op: "edit", n, add, remove, assignee } | { op: "comment", n, body } | { op: "dispatch", n, phase }].
  */
-export function planReconcile({ issues: allIssues, closedNextUp = [], activeRuns, lastRunEndedAt, now, stallMinutes = STALL_MINUTES, owner, comments, failures = [], isClosed }) {
+export function planReconcile({ issues: allIssues, closedNextUp = [], activeRuns, lastRunEndedAt, now, stallMinutes = STALL_MINUTES, redispatchMinutes = REDISPATCH_MINUTES, owner, comments, failures = [], isClosed, dropped = null }) {
   const actions = [];
   // S-61: canaries are factory evals; canary.yml owns their state, so the watchdog leaves them alone.
   const issues = allIssues.filter((i) => !isCanary(i));
@@ -93,11 +122,30 @@ export function planReconcile({ issues: allIssues, closedNextUp = [], activeRuns
 
   for (const f of failures) if (f.issue && f.kind) flag(f.issue, f.kind, MESSAGES[f.kind]());
 
+  // #37: a dropped dispatch is repaired once per phase, long before the stall limit. Only when one
+  // story holds the lock: the cancelled run doesn't say which story it was for.
+  const redispatched = new Set();
+  const working = issues.filter((i) => labelNames(i).includes("in-progress") && !isWaiting(labelNames(i)));
+  if (dropped && activeRuns === 0 && working.length === 1 && (now - dropped.endedAt) / 60000 >= redispatchMinutes) {
+    const i = working[0];
+    const phase = labelNames(i).includes("in-review") ? "ci" : currentPhase(i);
+    if (phase && !blockedNow.has(i.number)) {
+      redispatched.add(i.number); // handled this pass, either way; the stall rule below leaves it alone
+      const kind = `redispatch:${phase}`;
+      if (hasMark(comments(i.number), kind)) flag(i.number, "dropped-again", MESSAGES["dropped-again"](phase));
+      else {
+        // Dispatch first: if the comment then fails, the next pass sees the new run and does nothing.
+        actions.push({ op: "dispatch", n: i.number, phase });
+        actions.push({ op: "comment", n: i.number, body: `${MESSAGES.redispatch(phase, dropped.url)}\n\n${MARK(kind)}` });
+      }
+    }
+  }
+
   const idleMinutes = lastRunEndedAt ? (now - lastRunEndedAt) / 60000 : Infinity;
   if (activeRuns === 0 && idleMinutes > stallMinutes) {
     for (const i of issues) {
       const labels = labelNames(i);
-      if (!labels.includes("in-progress") || isWaiting(labels)) continue;
+      if (!labels.includes("in-progress") || isWaiting(labels) || redispatched.has(i.number)) continue;
       if (labels.includes("in-review")) flag(i.number, "ci-stall", MESSAGES["ci-stall"](stallMinutes, labels.includes("autopilot") ? "merge" : "ci"));
       else flag(i.number, "stall", MESSAGES.stall(stallMinutes));
     }
@@ -142,7 +190,7 @@ function main() {
   const stallMinutes = Number(process.env.STALL_MINUTES || STALL_MINUTES);
   const issues = ghJson(["issue", "list", "--state", "open", "--limit", "300", "--json", "number,title,body,labels"]) || [];
   const closedNextUp = ghJson(["issue", "list", "--state", "closed", "--label", "next-up", "--limit", "100", "--json", "number,labels"]) || [];
-  const runs = ghJson(["run", "list", "--workflow", "factory.yml", "--limit", "30", "--json", "status,updatedAt"]) || [];
+  const runs = ghJson(["run", "list", "--workflow", "factory.yml", "--limit", "50", "--json", "databaseId,event,status,conclusion,createdAt,updatedAt,url"]) || [];
   const activeRuns = runs.filter((r) => ACTIVE_RUN.has(r.status)).length;
   const lastRunEndedAt = Math.max(0, ...runs.filter((r) => !ACTIVE_RUN.has(r.status)).map((r) => Date.parse(r.updatedAt)));
 
@@ -169,8 +217,20 @@ function main() {
     return stateCache.get(n);
   };
 
-  const actions = planReconcile({ issues, closedNextUp, activeRuns, lastRunEndedAt, now: Date.now(), stallMinutes, owner, comments, failures, isClosed });
+  let dropped = null;
+  try {
+    dropped = findDroppedDispatch({ runs, jobsOf: (id) => ghJson(["api", `repos/{owner}/{repo}/actions/runs/${id}/jobs`]).jobs || [] });
+  } catch (e) {
+    console.log(`reconcile: couldn't read the last dispatch's jobs: ${e.message}`);
+  }
+
+  const actions = planReconcile({ issues, closedNextUp, activeRuns, lastRunEndedAt, now: Date.now(), stallMinutes, owner, comments, failures, isClosed, dropped });
   for (const a of actions) {
+    if (a.op === "dispatch") {
+      dispatch({ issue: a.n, phase: a.phase });
+      console.log(`reconcile: #${a.n} dispatched ${a.phase} again`);
+      continue;
+    }
     if (a.op === "edit") {
       editLabels(a.n, { add: a.add, remove: a.remove });
       if (a.assignee) gh(["issue", "edit", String(a.n), "--add-assignee", a.assignee]);
