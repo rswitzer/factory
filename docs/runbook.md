@@ -57,7 +57,7 @@ After Implement, Review sends a story back to Implement while each fix round low
 | `serious` | A finding can't wait for another Implement run: a security problem, data loss, or a test or check weakened to hide a failure. | Look at it yourself and fix it on the branch. Then `/revise <notes>`. |
 | `needs-owner` | A finding needs your decision: a criterion contradicts another or the approved design, or the fix needs a change outside the story's scope or a product decision. | Decide. Edit the acceptance criteria in the issue, or make the change on the branch. Then `/revise <your decision>`. |
 | `no progress` | The last fix round didn't lower the number of blocking problems. The comment gives both counts. | Read the findings: Implement can't fix them as the story is written. Fix them on the branch or change the story. Then `/revise <notes>`. |
-| `max rounds` | Every fix round is used and problems remain, though each round fixed some. The comment gives the counts round by round. | `/revise continue` gives it a new set of rounds. If stories often end here, raise `reviewRounds`. |
+| `max rounds` | Every fix round is used and problems remain, though each round with a known count fixed some. The comment gives the counts round by round. | `/revise continue` gives it a new set of rounds. If stories often end here, raise `reviewRounds`. |
 
 `/revise` runs Review again with your notes and a new budget of fix rounds. Or close the story. The findings are in `docs/qrspi/<n>/review.md` on the story branch, and the earlier rounds' findings are in the earlier "Review found blocking problems" comments.
 

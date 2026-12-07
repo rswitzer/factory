@@ -107,7 +107,9 @@ export function pushSeed({ branch, base, commits, cwd = process.cwd() }) {
       // The same identity the phase runs commit with (factory.yml).
       git(tree, "-c", "user.name=factory[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", "commit", "--quiet", "-m", c.subject);
     }
-    git(tree, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+    // Forced: a run cancelled earlier the same day leaves its branch behind (the cleanup never ran),
+    // and a plain push would then be rejected. The check above keeps this to a canary/ branch.
+    git(tree, "push", "--quiet", "origin", `+HEAD:refs/heads/${branch}`);
   } finally {
     git(cwd, "worktree", "remove", "--force", tree);
   }

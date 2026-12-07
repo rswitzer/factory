@@ -35,6 +35,7 @@ Mark a blocking finding **needs-owner** (#26) when another Implement run can't f
 - an acceptance criterion contradicts another criterion or the approved design (`{{DIR}}/design.md`);
 - the fix needs a change outside the story's scope (its "Out of scope" list, or files the story doesn't cover);
 - the fix needs a product decision: the story doesn't say which of two reasonable behaviours is wanted.
+- the fix would undo an earlier fix round's fix: `{{DIR}}/implementation.md` says so under `## Deviations`, or you can see two findings can't both be fixed.
 
 Say in the finding what the owner has to decide. Don't use it for a bug that is merely hard: if Implement can fix it within the story as written, it is plain **blocking**. A finding that is both is tagged `**blocking, serious, needs-owner**`.
 

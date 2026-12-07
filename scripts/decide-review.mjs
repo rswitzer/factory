@@ -26,14 +26,19 @@ export const STOP_RULES = ["serious", "needs-owner", "no progress", "max rounds"
 // Before #26 one marker was on both the send-back and the stop comment.
 const LEGACY = REVIEW_MARKER("blocking");
 const LEGACY_STOP = /Review stopped this story/;
-const BACK = /<!-- factory-review:back:([A-Za-z0-9+/=]*) -->/;
-const STOPPED = /<!-- factory-review:stopped:[a-z-]+ -->/;
+// A marker counts only as the first thing in a comment, where the factory writes it. The rest of a
+// send-back or stop comment is the review's findings (the model's text), and a finding that quoted
+// a pass or stop marker would otherwise end the budget on every review: a loop with no limit.
+const BACK = /^<!-- factory-review:back:([A-Za-z0-9+/=]*) -->/;
+const STOPPED = /^<!-- factory-review:stopped:[a-z-]+ -->/;
 const stopMarker = (rule) => REVIEW_MARKER(`stopped:${rule.replace(/\s+/g, "-")}`);
 const backMarker = (data) => REVIEW_MARKER(`back:${Buffer.from(JSON.stringify(data)).toString("base64")}`);
 
 const item = (p) => String(p).replace(/^\s*[-*]\s+/, "").trim();
 const bullets = (list) => list.map((p) => `- ${item(p)}`).join("\n");
 const plural = (k, word) => `${k} ${word}${k === 1 ? "" : "s"}`;
+// Cut text says so: a finding that just stops can read as its opposite ("must not" cut to "must").
+const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** Blocking findings, serious and needs-owner ones, and unmet ACs from review.md. */
 export function readReview(md) {
@@ -59,15 +64,16 @@ export function readReview(md) {
  * Only the factory App's comments (`bot`) can end a budget or supply counts and findings: anyone can
  * comment on a public repo's issue, the findings go into Implement's prompt, and a forged "stopped"
  * would buy more rounds. A send-back marker from anyone else still uses up a round, so a wrong
- * `bot` can only stop a story sooner.
+ * `bot` can only stop a story sooner: decideReview compares with the last count it knows, so a
+ * round with no count can't hide a round that made no progress.
  */
 export function reviewRounds(comments, bot = "") {
   let rounds = [];
   for (const c of comments || []) {
     const body = c.body || "";
     const trusted = !!bot && (c.user?.login || "").toLowerCase() === bot.toLowerCase();
-    const legacy = body.includes(LEGACY);
-    if (trusted && (STOPPED.test(body) || body.includes(PASS_MARKER) || (legacy && LEGACY_STOP.test(body)))) {
+    const legacy = body.startsWith(LEGACY);
+    if (trusted && (STOPPED.test(body) || body.startsWith(PASS_MARKER) || (legacy && LEGACY_STOP.test(body)))) {
       rounds = [];
       continue;
     }
@@ -93,13 +99,14 @@ export const fixRoundCount = (comments, bot = "") =>
 /**
  * What happens next. `rounds`: the current budget's fix rounds (reviewRounds); `maxRounds`: the
  * config's `reviewRounds`. Returns the action, the problems, and for the comments and notes:
- * `round` (the fix round a "back" starts) of `of`, `count` now and `before` (null on a first review).
+ * `round` (the fix round a "back" starts) of `of`, `count` now and `before`: the last count the
+ * budget knows (null on a first review, or when every round so far is forged or from before #26).
  */
 export function decideReview({ reviewMd, rounds = [], maxRounds = REVIEW_ROUNDS }) {
   const { blocking, serious, needsOwner, unmet } = readReview(reviewMd);
   const problems = [...blocking, ...unmet];
   const count = problems.length;
-  const before = rounds.length ? rounds[rounds.length - 1].count : null;
+  const before = rounds.map((r) => r.count).filter((c) => c != null).at(-1) ?? null;
   const verdict = { problems, serious, needsOwner, count, before, used: rounds.length, of: maxRounds, earlier: rounds };
   if (!count) return { action: "ready", ...verdict };
   const stop = (rule) => ({ action: "blocked", rule, ...verdict });
@@ -110,15 +117,17 @@ export function decideReview({ reviewMd, rounds = [], maxRounds = REVIEW_ROUNDS 
   return { action: "back", round: rounds.length + 1, ...verdict };
 }
 
-const counts = ({ count, before }) =>
-  before == null ? `${plural(count, "blocking problem")} (first review)` : `Blocking problems: ${before} before, ${count} now`;
+const counts = ({ count, before, used }) =>
+  before == null ? `${plural(count, "blocking problem")} (${used ? "the count before is not known" : "first review"})` : `Blocking problems: ${before} before, ${count} now`;
 
 /** The story comment when Review sends the story back to Implement. Its marker is the loop's memory. */
 export function backComment(verdict, { link = "review.md" } = {}) {
   const { round, of, count, problems } = verdict;
   // The marker keeps a cut copy for later rounds' notes (the comment and this round's notes carry the
   // findings whole), small enough that the comment always fits GitHub's size limit.
-  const marker = backMarker({ round, of, count, problems: problems.slice(0, 25).map((p) => item(p).slice(0, 300)) });
+  const kept = problems.slice(0, 25).map((p) => cut(item(p), 300));
+  if (problems.length > kept.length) kept.push(`(${plural(problems.length - kept.length, "more finding")}, not kept here)`);
+  const marker = backMarker({ round, of, count, problems: kept });
   return `${marker}**Review found blocking problems** (${link}); Implement fixes them in fix round ${round} of ${of}. ${counts(verdict)}.\n${bullets(problems)}`;
 }
 
@@ -129,7 +138,7 @@ const WHY = {
   "no progress": () => "The last fix round didn't lower the number of blocking problems, so another round is unlikely to help.",
   "max rounds": ({ of, earlier, count }) => {
     const known = earlier.map((r) => r.count).filter((c) => c != null);
-    return `All ${plural(of, "fix round")} are used and blocking problems remain${known.length ? ` (${known.join(", ")}, then ${count} now)` : ""}.`;
+    return `${of === 1 ? "The 1 fix round is" : `All ${of} fix rounds are`} used and blocking problems remain${known.length ? ` (${known.join(", ")}, then ${count} now)` : ""}.`;
   },
 };
 const NEXT = {
@@ -137,8 +146,9 @@ const NEXT = {
   "needs-owner":
     "Decide the findings marked **needs-owner** above: edit the acceptance criteria in the issue, or make the change on the branch. Then comment `/revise <your decision>`: Review runs again with your notes and a new set of fix rounds. Or close the story.",
   "no progress": "Fix the problems above on the branch (or change the story if they can't be fixed as it is written), then comment `/revise <notes>`: Review runs again with a new set of fix rounds. Or close the story.",
-  "max rounds":
-    "Each round made progress, so more may finish it: comment `/revise continue` for a new set of fix rounds (raise `reviewRounds` in the project's factory.config.json to allow more every time). Or fix the problems above on the branch first, then comment `/revise <notes>`.",
+  // "Each round made progress" only when the counts show it: a forged or pre-#26 round has none.
+  "max rounds": ({ earlier }) =>
+    `${earlier.every((r) => r.count != null) ? "Each round made progress, so more" : "More rounds"} may finish it: comment \`/revise continue\` for a new set of fix rounds (raise \`reviewRounds\` in the project's factory.config.json to allow more every time). Or fix the problems above on the branch first, then comment \`/revise <notes>\`.`,
 };
 
 /** The story comment when a stop rule fires: which rule, what it means, the findings, what to do next. */
@@ -154,7 +164,7 @@ export function stopComment(verdict, { link = "review.md", owner = "" } = {}) {
     "",
     bullets(list),
     "",
-    `**What to do:** ${NEXT[rule]}`,
+    `**What to do:** ${typeof NEXT[rule] === "function" ? NEXT[rule](verdict) : NEXT[rule]}`,
   ].join("\n");
 }
 
@@ -172,7 +182,8 @@ export function backNotes(problems, { round = 1, of = REVIEW_ROUNDS, earlier = [
   const past = earlier.map((r, i) => ({ k: i + 1, problems: r.problems })).filter((r) => r.problems.length);
   if (!past.length) return notes;
   const CUT = "\n(earlier findings left out: the notes were too long)";
-  let out = `${notes}\n\nEarlier fix rounds were sent back for the findings below, and those are fixed. Don't undo those fixes: if a fix above conflicts with one of them, stop and say so in implementation.md.`;
+  // Not "those are fixed": a round only has to lower the count, so this review may list one again.
+  let out = `${notes}\n\nEarlier fix rounds were sent back for the findings below. One that is not listed again above is fixed: don't undo those fixes. If a fix above can't be made without undoing one, don't pick a side: say so under \`## Deviations\` in implementation.md and commit that note as this round's step commit.`;
   if (out.length + CUT.length > NOTES_LIMIT) return notes;
   // Newest first, so what gets cut is the oldest.
   for (const line of past.reverse().flatMap((r) => [`Round ${r.k}:`, ...r.problems.map((p) => `- ${item(p)}`)])) {

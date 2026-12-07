@@ -239,6 +239,11 @@ test("review-fix: the seed lands on the canary branch as its commits, and nowher
   assert.equal(git(work, "status", "--porcelain"), "");
   assert.equal(git(work, "worktree", "list").split("\n").length, 1);
   assert.equal(git(root, "--git-dir", "origin.git", "rev-parse", "main"), head);
+  // A branch left by a run that was cancelled the same day (its cleanup never ran) is replaced.
+  const again = commits.map((c, i) => (i ? c : { ...c, subject: `${c.subject}, again` }));
+  pushSeed({ branch, base: "main", commits: again, cwd: work });
+  assert.deepEqual(git(root, "--git-dir", "origin.git", "log", "--format=%s", branch).split("\n"), [...again.map((c) => c.subject).reverse(), "first"]);
+  assert.equal(git(root, "--git-dir", "origin.git", "rev-parse", "main"), head);
   // Never main, a feature branch or a story branch.
   for (const bad of ["main", "feature/x", "story/1-x", "canary/../main"]) assert.throws(() => pushSeed({ branch: bad, base: "main", commits, cwd: work }), /only a canary\/ branch/);
 });
