@@ -78,7 +78,7 @@ test("finishLog does nothing when a story has no log; rowFromEnv reads the workf
 
 test("the log row records the run's turns and denied tool calls from the execution file (#34)", () => {
   assert.deepEqual(usageFrom(readFileSync(fixture("turn-limit.json"), "utf8")), { turns: 87, input: null, output: null, cost: 4.12, denials: 15 });
-  // The CLI's own result lists the denials instead of counting them.
+  // The action's execution file lists the denials instead of counting them.
   assert.equal(usageFrom({ type: "result", num_turns: 3, permission_denials: [{}, {}] }).denials, 2);
   const env = { FACTORY_CLAUDE_START: "1000", EXECUTION_FILE: fixture("turn-limit.json"), MODEL: "opus", SLICE: "2", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "5" };
   const r = rowFromEnv(env, { phase: "implement", attempt: 1, ok: false, now: 1000_000 + 18 * 60000 });

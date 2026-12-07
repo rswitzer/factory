@@ -34,7 +34,7 @@ export function usageFrom(transcript) {
     input: tokens ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) : null,
     output: tokens ? u.output_tokens || 0 : null,
     cost: result.total_cost_usd ?? null,
-    // The action's file carries a count; the CLI's own result carries the list.
+    // The action's execution file carries the list; the summary it prints in the step's log carries a count.
     denials: result.permission_denials_count ?? (Array.isArray(result.permission_denials) ? result.permission_denials.length : null),
   };
 }

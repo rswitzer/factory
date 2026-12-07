@@ -254,7 +254,9 @@ export function turnLimitHit({ transcript = "", logText = "", maxTurns = 0 } = {
   const result = claudeResult(transcript);
   if (!result) return null;
   if (result.subtype === "error_max_turns") return { limit: maxTurns, reportedSuccess: false };
-  if (maxTurns && result.num_turns > maxTurns) return { limit: maxTurns, reportedSuccess: result.subtype === "success" };
+  // The action fails a step for its turns only when Claude's result is a clean success. A result that
+  // errored past the limit failed for its own reason, and that is what the comment must say.
+  if (maxTurns && result.subtype === "success" && !result.is_error && result.num_turns > maxTurns) return { limit: maxTurns, reportedSuccess: true };
   return null;
 }
 

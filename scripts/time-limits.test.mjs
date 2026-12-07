@@ -129,6 +129,13 @@ test("messages: a Claude step that went over its turn limit says so, from the ex
   // Claude's own "ran out of turns" result is the limit too, without the "reported success" part.
   const stopped = JSON.stringify([{ type: "result", subtype: "error_max_turns", num_turns: 80 }]);
   assert.match(claudeOutcomeError({ outcome: "failure", transcript: stopped, maxTurns: 80 }), /^the Claude step went over its 80-turn limit; raise/);
+  // The action fails for turns only when Claude's result is a clean success; a run that errored past
+  // the limit keeps its own failure, so the real error isn't reported as a turn overrun.
+  for (const r of [{ subtype: "error_during_execution", is_error: true, num_turns: 125 }, { subtype: "success", is_error: true, num_turns: 125 }]) {
+    const errored = JSON.stringify([{ type: "result", ...r }]);
+    assert.equal(turnLimitHit({ transcript: errored, maxTurns: 120 }), null, r.subtype);
+    assert.equal(claudeOutcomeError({ outcome: "failure", transcript: errored, maxTurns: 120 }), 'the Claude step ended with "failure"');
+  }
   // A transcript that only quotes the action's sentence is not a turn-limit failure.
   const quoted = JSON.stringify([{ type: "assistant", text: logText }, { type: "result", subtype: "success", num_turns: 5 }]);
   assert.equal(turnLimitHit({ transcript: quoted, maxTurns: 80 }), null);
