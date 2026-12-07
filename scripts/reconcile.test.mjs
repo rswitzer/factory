@@ -49,9 +49,12 @@ test("stall: in-progress with no run for 45+ minutes is blocked, assigned and to
 test("stall: not while a run is going, not before the limit, not at a gate", () => {
   assert.deepEqual(planReconcile(base([issue(7, ["in-progress"])], { activeRuns: 1 }).args).filter((a) => a.op === "comment"), []);
   assert.deepEqual(planReconcile(base([issue(7, ["in-progress"])], { lastRunEndedAt: min(30) }).args).filter((a) => a.op === "comment"), []);
-  for (const gate of ["awaiting-approval", "needs-clarification", "in-review", "blocked"]) {
+  for (const gate of ["awaiting-approval", "needs-clarification", "blocked"]) {
     assert.deepEqual(planReconcile(base([issue(7, ["in-progress", gate])]).args).filter((a) => a.op === "comment"), [], gate);
   }
+  // `in-review` is a gate only once the lock is released: with `in-progress` it is the wait for ci, a factory job.
+  assert.deepEqual(planReconcile(base([issue(7, ["in-review"])]).args).filter((a) => a.op === "comment"), []);
+  assert.equal(planReconcile(base([issue(7, ["in-progress", "in-review"])]).args).filter((a) => a.op === "comment").length, 1);
   // Configurable limit.
   assert.equal(planReconcile(base([issue(7, ["in-progress"])], { lastRunEndedAt: min(20), stallMinutes: 15 }).args).filter((a) => a.op === "comment").length, 1);
 });

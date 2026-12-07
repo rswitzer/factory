@@ -10,7 +10,7 @@ This page uses the first project (`rswitzer.github.io`) as its example. The ADR 
 2. **Approve it.** Add the `ready` label. If nothing else is in progress and its blockers are closed, the factory starts it. Otherwise it waits its turn.
 3. **Answer questions (sometimes).** If the Questions phase needs you, the issue gets `needs-clarification` and a comment. Reply with answers, then comment `/approve`.
 4. **Approve the design (always).** The issue gets `awaiting-approval` with links to `research.md` (the factual map) and `design.md` (current state, end state, patterns, decisions). This is the highest-leverage review: redirect a wrong pattern here, not in the PR. Comment `/approve`, or `/revise <what to change>`.
-5. **Review the PR.** Structure, Plan, Implement and the factory's own Review run without stopping. Start with `implementation.md`: it says what changed and how each criterion was proved. The PR goes ready-for-review with `in-review`; screenshots are on the linked run. Merge it, and the factory closes the issue (`done`) and starts the next story.
+5. **Review the PR.** Structure, Plan, Implement and the factory's own Review run without stopping. Start with `implementation.md`: it says what changed and how each criterion was proved. When Review passes, the PR comes out of draft with `in-review` and its `ci` run starts. The factory waits for it and comments **`ci` passed. Ready for review** (a failure goes back to Implement once; see "The wait for ci"). Screenshots are on the linked run. Merge it, and the factory closes the issue (`done`) and starts the next story.
 
 ### The story's PR
 A draft PR opens during Questions so you can read every artifact as a diff. While the story is in progress:
@@ -46,7 +46,7 @@ Its pushes to a story branch start `ci` on the PR (a draft PR waits for `ready_f
 | `in-progress` | In QRSPI. Holds the serial lock, including while waiting at a gate |
 | `needs-clarification` | Questions for the reviewer |
 | `awaiting-approval` | Design ready for review |
-| `in-review` | PR ready, waiting on the reviewer |
+| `in-review` | PR ready; with `in-progress`, the factory is waiting for `ci` on it; alone, it waits on the reviewer |
 | `blocked` | 3 failed attempts in one phase, a stall, a merge conflict or a blocking review; `/revise` to retry |
 | `manual` | Touches `.github/` or settings; done in an interactive session, never by the factory |
 | `done` | Merged |
@@ -84,7 +84,7 @@ Thresholds are the worst diff measured on the shipped pages across the widths, p
 After each autopilot merge into a feature branch, the merge job checks whether any open story targeting that branch is still `ready` or `in-progress`. Once none is, it opens a **draft** PR from the branch into `main`, titled `Batch: <branch>`. The body lists every story PR merged into the branch, each story's `[human]` criteria as checkboxes, and a link to its screenshots. A story that merges later updates the same PR's body. The factory never marks it ready or merges it: you review the checklist, mark it ready and merge it. `node "$FACTORY_DIR/scripts/batch-summary.mjs" feature/<name>` prints the same summary.
 
 ### Screenshots in the PR (S-47)
-Before each Implement run, the workflow builds the story's base branch into `.base-dist/`, so the agent can compare against it (it can't build the base itself). After the last slice, if the story changed a file matching the config's `pagesGlob` (default `src/**`), the workflow runs the project's `npm run screenshots` to capture every route and width in the module named by the config's `screenshots.config` (`scripts/screenshots.config.ts` in the first project) from the story's build and from `.base-dist/`, pushes them to an orphan branch `screenshots/issue-<n>` (never the story branch), and posts one PR comment with before and after side by side ("after only (no baseline)" for new pages). Reruns edit the same comment. The branch is deleted when the PR closes. Pushes to it start no workflow.
+Before each Implement run, the workflow builds the story's base branch into `.base-dist/`, so the agent can compare against it (it can't build the base itself). Screenshots are captured after the last slice only (and again on a fix round, which reruns it). Then, if the story changed a file matching the config's `pagesGlob` (default `src/**`), the workflow runs the project's `npm run screenshots` to capture every route and width in the module named by the config's `screenshots.config` (`scripts/screenshots.config.ts` in the first project) from the story's build and from `.base-dist/`, pushes them to an orphan branch `screenshots/issue-<n>` (never the story branch), and posts one PR comment with before and after side by side ("after only (no baseline)" for new pages). Reruns edit the same comment. The branch is deleted when the PR closes. Pushes to it start no workflow.
 
 ### Images in the story (S-75)
 Everything a story needs lives in the issue, including its screenshots and mockups: drag them into the issue body as attachments. Before every phase except Research, `prepare` reads the issue's rendered body, downloads each attachment image (PNG, JPEG, GIF or WebP; at most 20, 10 MB each) into `$RUNNER_TEMP/factory-story-images-<n>/` as `01.png`, `02.png` and so on, and lists them in the prompt with their alt text. The Claude step gets that folder with `--add-dir` and opens the images with Read. The links GitHub renders are signed and expire after about 5 minutes, so no token is sent and the download happens right before the Claude step. A failed download never stops the phase: the prompt says how many images are missing and the log has a warning. Images in comments, and other attachments, are not read. Code: `scripts/story-images.mjs`.
@@ -97,7 +97,7 @@ Web pages, issue and PR text, dependency output and files a story adds are data,
 
 ### The watchdog (S-46)
 The project's `reconcile.yml` caller (written by `/factory-init`) runs `scripts/reconcile.mjs` every 15 minutes, after every factory run, and by hand (Actions → reconcile → Run workflow). It only fixes what it can see, and a second pass on the same state does nothing:
-- **Stalls.** A story that's `in-progress`, isn't waiting at a gate (`awaiting-approval`, `needs-clarification`, `in-review`, `blocked`), and has had no factory run going for 45 minutes gets `blocked`, is assigned to you, and gets an `Action needed:` comment saying what to do. Assigning is what makes GitHub notify you.
+- **Stalls.** A story that's `in-progress`, isn't waiting at a gate (`awaiting-approval`, `needs-clarification`, `in-review`, `blocked`), and has had no factory run going for 45 minutes (a story with both `in-progress` and `in-review` is in the wait for ci, which is a factory run, so it counts as stalled too) gets `blocked`, is assigned to you, and gets an `Action needed:` comment saying what to do. Assigning is what makes GitHub notify you.
 - **Expired credentials.** After a factory run, it reads the run's logs. A 401 from the Claude step ("OAuth token has expired") means the subscription token expired: the story gets `blocked` and "Action needed: subscription token expired, run claude setup-token and update CLAUDE_CODE_OAUTH_TOKEN". A failed "Mint the factory App token" step gets the App-key version.
 - **`next-up`.** It keeps `next-up` on every open `manual` story whose `Blocked by` issues are all closed (a merged PR counts as closed), and takes it off everything else.
 
@@ -157,10 +157,25 @@ The picker, the linter, the router and the watchdog all ignore `canary` issues, 
 
 ### Review after Implement (S-54)
 After Implement's last slice, a fresh run on the strongest model (`review` in `models.json`: opus, effort high) reviews the story before the reviewer sees it. It runs Claude Code's built-in `/code-review high <PR> --comment` (bug pass, comments on the PR), then checks every acceptance criterion, scope, and weakened tests itself (story pass), and writes `docs/qrspi/<n>/review.md`: findings tagged **blocking** or **non-blocking** (", serious" for ones that can't wait) with file references, and every AC marked met or unmet with evidence. It also gets the `verify.json` record (see below) as proof of the commands the workflow ran. `check-phase.mjs` validates the file; `decide-review.mjs` decides:
-- nothing blocking and every AC met: the PR goes ready (`in-review`; autopilot merges once `ci` passes);
+- nothing blocking and every AC met: the PR goes ready (`in-review`) and the factory waits for `ci` on it (next section);
 - blocking, the first time: back to Implement once (the last slice reruns with the findings as notes), then Review again;
 - blocking again, or anything serious: `blocked`, an **Action needed:** comment, and the issue assigned to the owner.
 "Blocking" is defined in `phases/review.md`: correctness bugs, unmet criteria, weakened tests or checks, and changes outside scope. Review writes only `review.md` (the guard enforces it).
+
+### The wait for ci
+Marking the PR ready starts its one `ci` run (drafts skip `ci`). A second job (`scripts/automerge.mjs`; phase `merge` for an autopilot story, `ci` for a guided one) waits up to 25 minutes for it. The story keeps `in-progress` during the wait, so no other story starts.
+- **`ci` passes:** an autopilot story merges into its feature branch. A guided story gets the comment "`ci` passed. Ready for review", the lock is released and the next story starts.
+- **`ci` fails, the first time:** the PR goes back to draft and Implement reruns the last slice with the failed steps and the end of the failed log as notes. Review runs again, then `ci`.
+- **`ci` fails again:** `blocked`, an **Action needed:** comment, and the issue assigned to the owner. The lock is released. For a guided story the next story starts.
+- **`ci` hasn't finished after 25 minutes:** a guided story goes to the reviewer with a note to check `ci` on the PR; an autopilot story doesn't merge and says how to try again.
+
+### PR-only checks (`prOnlyChecks`)
+A slow suite doesn't have to run in every slice. List its command in the config's `prOnlyChecks` (the first project lists `npm run test:ui`) and it runs once per story, in the project's `ci` on the PR:
+- The Structure, Plan, Implement and Review prompts name the PR-only checks.
+- `check-phase.mjs` fails a `structure.md` whose checkpoint runs one whole, and a `plan.md` whose `Verify:` does. "Whole" means the command with no arguments, also after `!` or environment variables. A targeted run (`npm run test:ui -- tests/ui/layout.spec.ts`) passes, so a slice still proves its own specs.
+- Review marks a criterion that needs the full run as met when its tests exist and test the right thing, with "full run: `ci` on the PR" as evidence. The wait for ci is what proves it.
+- The factory doesn't run the command itself. The project's `ci` must, or nothing does.
+A command can't be both a gate and a PR-only check; the config is rejected.
 
 ### `allow:workflows` stories (S-56)
 A story labeled `allow:workflows` may change the project's own workflows (`.github/workflows/*.yml`) through the factory, but not the factory's callers (`factory.yml`, `reconcile.yml`, `canary.yml`), the hook config or anything else under `.github/` or `.claude/`.
@@ -190,7 +205,7 @@ Implement gets a separate factory run for each slice in `structure.md`, so conte
 3. `verify` checks a commit for every step, the `implementation.md` entry, and runs the slice's checkpoint from a clean `npm ci`. The last slice also runs the full gate (the config's four `gates`, in order).
 4. `advance` marks the slice done, comments "Implement: slice k of N done", and starts the next slice. After the last one it starts Review, which ends with the usual finish: PR ready, or the autopilot merge.
 
-`verify` also writes what it ran to `docs/qrspi/<n>/verify.json` (#35): each command, its exit code, the test counts it can read from node --test, Vitest and Playwright output, the commit it checked and the run link. `advance` commits it with `progress.json`. Review gets that record in its prompt and counts a command that exited 0 as proof for the criteria the plan proves with it, as long as no file outside `docs/qrspi/<n>/` has changed since that commit; otherwise the record is treated as absent. So a suite too long to finish inside Claude's session (a large UI suite, left out of the Stop hook by `stopCheckpoint`) is still proved by the run after it. Only the workflow writes `verify.json`.
+`verify` also writes what it ran to `docs/qrspi/<n>/verify.json` (#35): each command, its exit code, the test counts it can read from node --test, Vitest and Playwright output, the commit it checked and the run link. `advance` commits it with `progress.json`. Review gets that record in its prompt and counts a command that exited 0 as proof for the criteria the plan proves with it, as long as no file outside `docs/qrspi/<n>/` has changed since that commit; otherwise the record is treated as absent. So a suite too long to finish inside Claude's session (a large UI suite, left out of the Stop hook by `stopCheckpoint`) is still proved by the run after it. A suite listed in `prOnlyChecks` is in neither: `ci` on the PR proves it. Only the workflow writes `verify.json`.
 
 Each slice gets 3 attempts; a retry reruns only that slice, with the failed checks as notes. A new `plan.md` (after a design revision) starts the slices over. When Design re-runs on a branch that already has code (Implement sent it back, or `/revise` after Implement started), `prepare` first puts every file outside `docs/qrspi/<n>/` back to `main` and deletes `progress.json` and `implementation.md`, in one commit (`qrspi(#<n>): reset code for redesign`). Implement then rebuilds every slice from the new plan, instead of finding its steps already done. The phase scope check doesn't count Implement's commits or the reset against Design. To rerun one slice by hand: Actions → factory → Run workflow with the issue, phase `implement` and the slice number.
 

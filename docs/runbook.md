@@ -44,6 +44,8 @@ A story's state is its labels: `in-progress` is the lock, one `phase:*` label sa
 gh workflow run factory.yml -f issue=<n> -f phase=<questions|research|design|structure|plan|implement|review> -f attempt=1
 ```
 
+- **`ci` failed on a story's PR:** the first failure goes back to Implement by itself. After the second the story is `blocked` and the PR is yours: fix it on the branch (each push runs `ci`), then merge it.
+- **`in-progress` and `in-review` but nothing is running:** the job that waits for `ci` died. Start it again: `gh workflow run factory.yml -f issue=<n> -f phase=ci`.
 - **Release the lock entirely** (give up on the story for now): remove `in-progress`, `blocked` and the `phase:*` label, then `gh workflow run factory.yml` to let the next story start.
 
 ## A phase ran out of time
@@ -58,6 +60,7 @@ A phase run has three time limits, set in the project's `.github/factory.config.
 The Stop hook stops sending work back 5 minutes before `claudeMinutes`, so the agent's work is pushed before the step is killed. Each failure is retried like any other, up to 3 attempts.
 
 - **Slow UI tests use up Claude's time.** Set `stopCheckpoint` to the checkpoint without the UI suite. The hook runs that; the check after Claude still runs the full checkpoint.
+- **The checks after Claude take 15 minutes on every slice.** The slice checkpoints run the whole UI suite. List its command in `prOnlyChecks` (`["npm run test:ui"]`). New stories then run only targeted specs in their slices, and the whole suite runs once, in `ci` on the PR. Stories already past Plan keep their old checkpoints.
 - **"port … is already used" in the checks.** A session killed at its limit left a test server running. List the port in `testPorts` and the workflow frees it before the checks.
 - **Code is green but the story is `blocked`.** Run `ci` on the story branch by hand (`gh workflow run ci.yml --ref story/<n>-…`). If it passes, the failures were the limits: rerun the phase with notes saying the work is done, e.g. `gh workflow run factory.yml -f issue=<n> -f phase=implement -f slice=<k> -f attempt=1 -f notes="…"`.
 

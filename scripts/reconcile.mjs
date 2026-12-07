@@ -18,6 +18,11 @@ import { comment, editLabels, gh, ghJson, isCanary, isClosedState, labelNames, p
 export const STALL_MINUTES = 45;
 // Labels that mean the story is waiting for someone, not stalled.
 export const WAITING = ["awaiting-approval", "needs-clarification", "in-review", "blocked"];
+/**
+ * Whether a story is waiting on a person, so no run is expected. `in-review` with `in-progress` is
+ * not: that is the wait for ci on the PR, held by a factory job. If that job dies, the story has stalled.
+ */
+export const isWaiting = (labels) => labels.some((l) => WAITING.includes(l) && !(l === "in-review" && labels.includes("in-progress")));
 export const ACTIVE_RUN = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
 export const MARK = (kind) => `<!-- reconcile:${kind} -->`;
 
@@ -89,7 +94,7 @@ export function planReconcile({ issues: allIssues, closedNextUp = [], activeRuns
   if (activeRuns === 0 && idleMinutes > stallMinutes) {
     for (const i of issues) {
       const labels = labelNames(i);
-      if (labels.includes("in-progress") && !labels.some((l) => WAITING.includes(l))) flag(i.number, "stall", MESSAGES.stall(stallMinutes));
+      if (labels.includes("in-progress") && !isWaiting(labels)) flag(i.number, "stall", MESSAGES.stall(stallMinutes));
     }
   }
 

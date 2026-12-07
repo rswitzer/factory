@@ -1,18 +1,29 @@
 #!/usr/bin/env node
-// Autopilot merge (ADR-014): wait for ci on the story PR's head commit, merge it into the base branch,
-// close the story and start the next one. Autopilot merges only into the story's feature branch (S-40):
-// nothing deploys until the owner merges that branch into main. It never starts deploy.yml.
-// Refuses to merge when the PR head's implementation.md leaves an acceptance criterion unmet (S-31).
+// The wait for ci on a finished story's PR. Review marks the PR ready, which starts its one ci run;
+// this job waits for it, so checks that only run there (config `prOnlyChecks`, e.g. a slow UI suite)
+// are proved before anyone is told the story is done.
+//   ci passes   -> autopilot (ADR-014): merge into the story's feature branch (never main, S-40), close
+//                  the story, start the next one. Guided: say "Ready for review" and release the lock.
+//   ci fails    -> the failed steps and the end of the log go back to Implement, once. A second
+//                  failure stops the story for the owner.
+//   no verdict  -> say so; guided stories go to the reviewer anyway.
+// Autopilot refuses to merge when the PR head's implementation.md leaves an acceptance criterion unmet (S-31).
+// The story holds `in-progress` through the wait (phase.mjs keeps it), so nothing else starts in between.
 //   node "$FACTORY_DIR"/scripts/automerge.mjs <issue>
+import { pathToFileURL } from "node:url";
 import { finishLog } from "./log-comment.mjs";
 import { syncBatchPr } from "./batch-summary.mjs";
 import { unmetCriteria } from "./check-phase.mjs";
 import {
+  CI_MARKER,
+  ciBackNotes,
   ciVerdict,
   comment,
   completeStory,
+  decideAfterCi,
   dispatch,
   editLabels,
+  failedLogTail,
   getIssue,
   gh,
   ghJson,
@@ -24,72 +35,135 @@ import {
   unmetComment,
 } from "./lib.mjs";
 
-const n = Number(process.argv[2]);
-const WAIT_MINUTES = Number(process.env.AUTOMERGE_WAIT_MINUTES || 25);
 const POLL_SECONDS = 30;
-
-const issue = getIssue(n);
-if (issue.state !== "OPEN") throw new Error(`#${n} is closed`);
-if (!isAutopilot(issue)) throw new Error(`#${n} is not on autopilot`);
-
-const branch = storyBranch(issue);
-const base = storyBase(issue); // throws unless the story names a valid feature branch
-const prs = ghJson(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url,headRefOid,baseRefName,isDraft"]) || [];
-if (!prs.length) throw new Error(`no open PR for ${branch}`);
-const pr = prs[0];
-if (pr.baseRefName !== base) throw new Error(`PR #${pr.number} targets ${pr.baseRefName}, not ${base}; refusing to merge`);
-if (pr.isDraft) throw new Error(`PR #${pr.number} is still a draft; Implement has not finished`);
-
-// Re-run Implement's acceptance-criteria check on the exact commit that would merge.
-const criteria = parseCriteria(issue.body);
-const implPath = `docs/qrspi/${n}/implementation.md`;
-let impl;
-try {
-  impl = gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/{owner}/{repo}/contents/${implPath}?ref=${pr.headRefOid}`]);
-} catch {
-  impl = null;
-}
-const unmet = impl == null ? [{ id: "implementation.md", reason: `is missing on ${pr.headRefOid.slice(0, 7)}` }] : unmetCriteria(impl, criteria);
-if (unmet.length) {
-  editLabels(n, { add: ["blocked"] });
-  comment(n, unmetComment({ prUrl: pr.url, sha: pr.headRefOid, unmet, issue: n }));
-  console.log(`not merging #${pr.number}: ${unmet.map((u) => u.id).join(", ")} unmet`);
-  process.exit(0);
-}
-
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
-const deadline = Date.now() + WAIT_MINUTES * 60_000;
-let verdict = "pending";
-while (Date.now() < deadline) {
-  const runs = ghJson(["run", "list", "--workflow", "ci.yml", "--branch", branch, "--limit", "20", "--json", "headSha,status,conclusion"]);
-  verdict = ciVerdict(runs, pr.headRefOid);
-  console.log(`ci on ${pr.headRefOid.slice(0, 7)}: ${verdict}`);
-  if (verdict !== "pending") break;
-  await sleep(POLL_SECONDS);
+
+/** The failed ci run for `sha`: its link, the steps that failed and the end of its log. Never throws. */
+function failureDetail(runs, sha) {
+  const run = (runs || []).find((r) => r.headSha === sha && r.status === "completed" && r.conclusion === "failure");
+  if (!run?.databaseId) return { failedSteps: [], tail: "", runUrl: run?.url || "" };
+  let failedSteps = [];
+  let tail = "";
+  try {
+    const { jobs = [] } = ghJson(["run", "view", String(run.databaseId), "--json", "jobs"]) || {};
+    failedSteps = jobs.flatMap((j) => (j.steps || []).filter((s) => s.conclusion === "failure").map((s) => `${j.name} / ${s.name}`));
+  } catch (e) {
+    console.log(`failed steps of run ${run.databaseId} not read: ${e.message}`);
+  }
+  try {
+    tail = failedLogTail(gh(["run", "view", String(run.databaseId), "--log-failed"], { maxBuffer: 256 * 1024 * 1024 }));
+  } catch (e) {
+    console.log(`failed log of run ${run.databaseId} not read: ${e.message}`);
+  }
+  return { failedSteps, tail, runUrl: run.url || "" };
 }
 
-if (verdict === "success") {
-  gh(["pr", "merge", String(pr.number), "--merge", "--match-head-commit", pr.headRefOid]);
-  // On record: what went live, and which [human] criteria nobody looked at first.
-  comment(n, mergeComment({ prUrl: pr.url, base, criteria }));
-  // The router ignores the App's own pull_request event (S-39), so this is the one place the story finishes.
-  completeStory(n, pr.number);
-  try {
-    finishLog(n); // S-55: the usage summary in the story's log comment
-  } catch (e) {
-    console.log(`log summary for #${n} not written: ${e.message}`);
+async function main(n, { waitMinutes = Number(process.env.AUTOMERGE_WAIT_MINUTES || 25) } = {}) {
+  const issue = getIssue(n);
+  if (issue.state !== "OPEN") throw new Error(`#${n} is closed`);
+  const auto = isAutopilot(issue);
+
+  const branch = storyBranch(issue);
+  const base = storyBase(issue); // throws when an autopilot story doesn't name a valid feature branch
+  const prs = ghJson(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url,headRefOid,baseRefName,isDraft"]) || [];
+  if (!prs.length && !auto) {
+    // The owner merged or closed it during the wait; the router's pull_request run finishes the story.
+    console.log(`no open PR for ${branch}; nothing to wait for`);
+    return;
   }
-  // S-48: once the batch's last queued story is in, open (or refresh) the draft batch PR into main.
-  try {
-    if (base !== (process.env.DEFAULT_BRANCH || "main")) console.log(`batch PR for ${base}: ${syncBatchPr({ branch: base })}`);
-  } catch (e) {
-    console.log(`batch PR for ${base} not updated: ${e.message}`);
+  if (!prs.length) throw new Error(`no open PR for ${branch}`);
+  const pr = prs[0];
+  if (pr.baseRefName !== base) throw new Error(`PR #${pr.number} targets ${pr.baseRefName}, not ${base}; refusing to ${auto ? "merge" : "go on"}`);
+  if (pr.isDraft) throw new Error(`PR #${pr.number} is still a draft; Review has not passed`);
+
+  const criteria = parseCriteria(issue.body);
+  if (auto) {
+    // Re-run Implement's acceptance-criteria check on the exact commit that would merge.
+    const implPath = `docs/qrspi/${n}/implementation.md`;
+    let impl;
+    try {
+      impl = gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/{owner}/{repo}/contents/${implPath}?ref=${pr.headRefOid}`]);
+    } catch {
+      impl = null;
+    }
+    const unmet = impl == null ? [{ id: "implementation.md", reason: `is missing on ${pr.headRefOid.slice(0, 7)}` }] : unmetCriteria(impl, criteria);
+    if (unmet.length) {
+      editLabels(n, { add: ["blocked"], remove: ["in-progress"] });
+      comment(n, unmetComment({ prUrl: pr.url, sha: pr.headRefOid, unmet, issue: n }));
+      console.log(`not merging #${pr.number}: ${unmet.map((u) => u.id).join(", ")} unmet`);
+      return;
+    }
   }
-  dispatch({});
-  console.log(`merged #${pr.number} into ${base}; closed #${n}`);
-} else if (verdict === "failure") {
-  editLabels(n, { add: ["blocked"] });
-  comment(n, `**Autopilot did not merge ${pr.url}:** \`ci\` failed on its last commit. Fix it in a session, then merge it yourself or rerun the factory with issue \`${n}\` and phase \`merge\`.`);
-} else {
-  comment(n, `**Autopilot did not merge ${pr.url}:** \`ci\` had not finished after ${WAIT_MINUTES} minutes. Run the factory workflow with issue \`${n}\` and phase \`merge\` to try again, or merge it yourself.`);
+
+  const deadline = Date.now() + waitMinutes * 60_000;
+  let verdict;
+  let runs;
+  for (;;) {
+    runs = ghJson(["run", "list", "--workflow", "ci.yml", "--branch", branch, "--limit", "20", "--json", "databaseId,url,headSha,status,conclusion"]);
+    verdict = ciVerdict(runs, pr.headRefOid);
+    console.log(`ci on ${pr.headRefOid.slice(0, 7)}: ${verdict}`);
+    if (verdict !== "pending" || Date.now() >= deadline) break;
+    await sleep(POLL_SECONDS);
+  }
+
+  const priorFailures = verdict === "failure" ? (ghJson(["issue", "view", String(n), "--json", "comments"])?.comments || []).filter((c) => (c.body || "").includes(CI_MARKER)).length : 0;
+  const action = decideAfterCi({ verdict, autopilot: auto, priorFailures });
+  console.log(`#${n}: ${action}`);
+
+  if (action === "merge") {
+    gh(["pr", "merge", String(pr.number), "--merge", "--match-head-commit", pr.headRefOid]);
+    // On record: what went live, and which [human] criteria nobody looked at first.
+    comment(n, mergeComment({ prUrl: pr.url, base, criteria }));
+    // The router ignores the App's own pull_request event (S-39), so this is the one place the story finishes.
+    completeStory(n, pr.number);
+    try {
+      finishLog(n); // S-55: the usage summary in the story's log comment
+    } catch (e) {
+      console.log(`log summary for #${n} not written: ${e.message}`);
+    }
+    // S-48: once the batch's last queued story is in, open (or refresh) the draft batch PR into main.
+    try {
+      if (base !== (process.env.DEFAULT_BRANCH || "main")) console.log(`batch PR for ${base}: ${syncBatchPr({ branch: base })}`);
+    } catch (e) {
+      console.log(`batch PR for ${base} not updated: ${e.message}`);
+    }
+    dispatch({});
+    console.log(`merged #${pr.number} into ${base}; closed #${n}`);
+  } else if (action === "ready") {
+    editLabels(n, { remove: ["in-progress"] });
+    comment(n, `**\`ci\` passed. Ready for review:** ${pr.url}`);
+    dispatch({}); // start the next story, if one is ready and unblocked
+  } else if (action === "back") {
+    const detail = failureDetail(runs, pr.headRefOid);
+    // Back to a draft, so the fix's pushes start no ci run until Review passes again (S-39).
+    gh(["pr", "ready", String(pr.number), "--undo"]);
+    editLabels(n, { remove: ["in-review"] });
+    const where = detail.runUrl ? `[\`ci\` failed](${detail.runUrl})` : "`ci` failed";
+    const steps = detail.failedSteps.length ? `:\n${detail.failedSteps.map((s) => `- ${s}`).join("\n")}` : ".";
+    comment(n, `${CI_MARKER}**${where} on ${pr.url}**; Implement fixes it once${steps}`);
+    dispatch({ issue: n, phase: "implement", slice: String(lastSlice(n, branch)), notes: ciBackNotes(detail) });
+  } else if (action === "blocked") {
+    editLabels(n, { add: ["blocked"], remove: ["in-progress"] });
+    gh(["issue", "edit", String(n), "--add-assignee", process.env.GITHUB_REPOSITORY_OWNER || ""]);
+    comment(n, `${CI_MARKER}Action needed: @${process.env.GITHUB_REPOSITORY_OWNER}, **\`ci\` failed again on ${pr.url}** after one fix. Fix it on the branch in a session (each push runs \`ci\`), then merge the PR yourself${auto ? ` or rerun the factory with issue \`${n}\` and phase \`merge\`` : ""}.`);
+    if (!auto) dispatch({}); // a guided story's PR is the owner's now; the queue moves on
+  } else if (auto) {
+    editLabels(n, { remove: ["in-progress"] });
+    comment(n, `**Autopilot did not merge ${pr.url}:** \`ci\` had not finished after ${waitMinutes} minutes. Run the factory workflow with issue \`${n}\` and phase \`merge\` to try again, or merge it yourself.`);
+  } else {
+    editLabels(n, { remove: ["in-progress"] });
+    comment(n, `**Ready for review:** ${pr.url}\n\n\`ci\` had not finished after ${waitMinutes} minutes, so check it on the PR before you merge. To have the factory wait again, run the factory workflow with issue \`${n}\` and phase \`ci\`.`);
+    dispatch({});
+  }
 }
+
+/** The story's last slice, from progress.json on its branch (Implement's fix round reruns it). */
+function lastSlice(n, branch) {
+  try {
+    return JSON.parse(gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/{owner}/{repo}/contents/docs/qrspi/${n}/progress.json?ref=${branch}`])).slices || 1;
+  } catch {
+    return 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(Number(process.argv[2]));

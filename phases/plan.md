@@ -13,6 +13,7 @@ If the approved design or structure can't work as written, don't plan around it.
 - Steps are numbered `1.`, `2.`, ... at the start of a line, in slice order. Group them under `### Slice n: name` headings, one per slice in structure.md, same numbers. Every step sits under a heading. Steps under `### Final` run as part of the last slice.
 - Each step is one commit's worth of work, names the files it touches, and has a `Verify:` line with an exact command.
 - The last step of each slice runs that slice's checkpoint from structure.md.
+- No `Verify:` runs a PR-only check whole (the run header lists them, if the project has any). Use a targeted run; `ci` runs the whole check once on the PR.
 - Every acceptance criterion (AC-1 … AC-n, `[human]` ones included) is referenced by at least one step.
 - The final step runs the full gate: `{{FULL_GATE}}`.
 

@@ -14,6 +14,8 @@ After every Implement slice, the workflow itself runs the slice's checkpoint and
 
 A command above that **exited 0** on the code under review is proof for every acceptance criterion that `plan.md` or `structure.md` proves with that command (a criterion's `Verify:` or checkpoint command, or a chain containing it). Cite it in review.md as the evidence ("verify run: `npm run test:ui` exited 0, playwright 1225 passed"). It counts even when `implementation.md` says the session couldn't finish that command itself: long suites are left to the verify run on purpose. A command that **failed**, or a record that isn't for the code under review, proves nothing. The record proves only that the command passed: still check that the tests it runs actually test what each criterion asks.
 
+**PR-only checks.** If the run header lists them, the full run of each happens after you, in `ci` on the PR, so it is in no record above. For a criterion proved by one, read the tests it runs and check they test what the criterion asks, cite any targeted run in the record, and mark the criterion `met` with "full run: `ci` on the PR" as part of the evidence. Don't mark it `unmet` only because the full run hasn't happened: the factory waits for `ci` and sends a failure back to Implement. Do mark it `unmet` if the tests are missing or don't test it.
+
 ## Two passes
 1. **Bug pass.** Run Claude Code's built-in review on the PR: `/code-review high {{PR}} --comment`. It posts its findings on the PR. Carry every finding that meets "Blocking means" below into `review.md`.
 2. **Story pass.** Check, yourself:

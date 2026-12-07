@@ -2,8 +2,8 @@
 # A project calls this from its own .github/workflows/factory.yml, which keeps the triggers
 # (issues: labeled, issue_comment: created, pull_request: closed, workflow_dispatch with issue,
 # phase, attempt, notes, slice, model). The github context and the event are the caller's.
-# One run = one QRSPI phase of one story (one slice of Implement), or, on autopilot, the merge of a
-# finished story. Phases chain with workflow_dispatch on the caller. Logic lives in scripts/.
+# One run = one QRSPI phase of one story (one slice of Implement), or the wait for ci on a finished
+# story's PR (then, on autopilot, its merge). Phases chain with workflow_dispatch on the caller. Logic lives in scripts/.
 # Each job checks out this repo at the commit the caller pinned (read from the OIDC token) into
 # $RUNNER_TEMP/factory ($FACTORY_DIR). GitHub writes use the project's factory App token.
 name: factory
@@ -146,7 +146,7 @@ jobs:
 
   phase:
     needs: route
-    if: needs.route.outputs.issue != '' && needs.route.outputs.phase != 'merge'
+    if: needs.route.outputs.issue != '' && needs.route.outputs.phase != 'merge' && needs.route.outputs.phase != 'ci'
     runs-on: ubuntu-latest
     # #29: Claude's limit plus the checks and screenshots (limits.jobMinutes, at least claudeMinutes + 25).
     timeout-minutes: ${{ fromJSON(needs.route.outputs.job_minutes || '75') }}
@@ -376,12 +376,15 @@ jobs:
           retention-days: 7
 
       - name: Install browsers for UI checkpoints
+        id: browsers
         if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement')
         continue-on-error: true
         run: |
           if grep -q '"@playwright/test"' package.json 2>/dev/null; then
-            npm ci
+            # The story's packages were installed before the Claude step; install again only if they're gone.
+            [ -d node_modules/@playwright/test ] || npm ci
             npx playwright install --with-deps chromium
+            echo "installed=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check the phase artifacts
@@ -399,12 +402,16 @@ jobs:
         run: |
           "$FACTORY_NODE" "$FACTORY_DIR/scripts/phase.mjs" verify "$ISSUE" "$PHASE" "$ATTEMPT"
 
+      # Only after the last slice: that is the run whose screenshots go on the PR and to the reviewer.
+      # The checks above already ran a clean `npm ci`, so the packages are in place.
       - name: Screenshots
-        if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && steps.verify.outputs.ok == 'true' && hashFiles('package.json') != '')
+        if: steps.pause.outputs.paused != 'true' && (env.PHASE == 'implement' && steps.verify.outputs.ok == 'true' && steps.prep.outputs.last_slice == 'true' && hashFiles('package.json') != '')
         continue-on-error: true
+        env:
+          BROWSERS_INSTALLED: ${{ steps.browsers.outputs.installed }}
         run: |
-          npm ci
-          npx playwright install --with-deps chromium || true
+          [ -d node_modules ] || npm ci
+          [ "$BROWSERS_INSTALLED" = "true" ] || npx playwright install --with-deps chromium || true
           npm run screenshots --if-present
 
       - name: Upload screenshots
@@ -453,10 +460,11 @@ jobs:
         run: |
           "$FACTORY_NODE" "$FACTORY_DIR/scripts/phase.mjs" advance "$ISSUE" "$PHASE" "$ATTEMPT"
 
-  # Autopilot (ADR-014): wait for ci on the story PR, then merge it into the base branch.
+  # After Review: wait for ci on the story PR. Autopilot (ADR-014, phase `merge`) then merges it into
+  # the base branch; a guided story (phase `ci`) goes to the reviewer. A ci failure goes back to Implement.
   merge:
     needs: route
-    if: needs.route.outputs.issue != '' && needs.route.outputs.phase == 'merge'
+    if: needs.route.outputs.issue != '' && (needs.route.outputs.phase == 'merge' || needs.route.outputs.phase == 'ci')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
@@ -507,7 +515,7 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: Merge once ci passes
+      - name: Wait for ci, then merge or hand over
         if: steps.pause.outputs.paused != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

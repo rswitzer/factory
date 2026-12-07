@@ -29,6 +29,9 @@ export const DEFAULTS = {
   // #29: ports the project's test servers listen on, freed after the Claude step so a server left
   // running by a timed-out session can't fail the checks with "port already in use".
   testPorts: [],
+  // Commands that run only in ci on the PR (a slow UI suite, say). A slice's checkpoint and a plan
+  // step's `Verify:` may not run one whole; ci runs it once, after Review, and a failure goes back to Implement.
+  prOnlyChecks: [],
 };
 
 /** The smallest gap allowed between the job limit and the Claude limit (checks plus screenshots). */
@@ -87,6 +90,14 @@ export function validateConfig(obj) {
   if ("stopCheckpoint" in obj && typeof obj.stopCheckpoint !== "string") errors.push("stopCheckpoint must be a command string");
   if ("testPorts" in obj && (!Array.isArray(obj.testPorts) || obj.testPorts.some((p) => !Number.isInteger(p) || p < 1024 || p > 65535))) {
     errors.push("testPorts must be a list of port numbers from 1024 to 65535");
+  }
+  if ("prOnlyChecks" in obj) {
+    if (!Array.isArray(obj.prOnlyChecks) || obj.prOnlyChecks.some((c) => typeof c !== "string" || !c.trim())) errors.push("prOnlyChecks must be a list of commands");
+    else {
+      // The full gate runs after the last slice; a gate that is also PR-only would contradict itself.
+      const gates = Object.values({ ...DEFAULTS.gates, ...(obj.gates && typeof obj.gates === "object" ? obj.gates : {}) });
+      for (const c of obj.prOnlyChecks) if (gates.includes(c.trim())) errors.push(`prOnlyChecks: \`${c.trim()}\` is also one of the gates; take it out of one of them`);
+    }
   }
   return errors;
 }
