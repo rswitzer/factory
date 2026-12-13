@@ -146,13 +146,14 @@ export function planReconcile({ issues: allIssues, closedNextUp = [], activeRuns
       const dropped = droppedFor(i);
       if (!dropped || (now - Math.max(dropped.endedAt, lastRunEndedAt || 0)) / 60000 < redispatchMinutes) continue;
       redispatched.add(i.number); // handled this pass, either way; the stall rule below leaves it alone
-      const { phase, attempt = 1, notes = "", slice = "", model = "", at } = dropped.record;
+      const { phase, attempt = 1, notes = "", slice = "", model = "", at, start = "" } = dropped.record;
       const kind = `redispatch:${at}`;
       // Already sent again once: either this is that second run, or its record couldn't be written.
       if (dropped.record.replayed || hasMark(comments(i.number), kind)) flag(i.number, "dropped-again", MESSAGES["dropped-again"](phase));
       else {
         // Dispatch first: if the comment then fails, the next pass sees the new record and run.
-        actions.push({ op: "dispatch", n: i.number, inputs: { phase, attempt, notes, slice, model } });
+        // #51: a retry's replay keeps the phase's start, or its scope rule would fall back to the older one.
+        actions.push({ op: "dispatch", n: i.number, inputs: { phase, attempt, notes, slice, model, ...(start ? { start } : {}) } });
         actions.push({ op: "comment", n: i.number, body: `${MESSAGES.redispatch(phase, dropped.url)}\n\n${MARK(kind)}` });
       }
     }

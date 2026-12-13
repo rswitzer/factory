@@ -359,6 +359,8 @@ jobs:
           GH_TOKEN: ${{ env.PHASE != 'research' && steps.agent-token.outputs.token || '' }}
           # The Stop hook checks this Implement slice.
           SLICE: ${{ steps.prep.outputs.slice }}
+          # #51: the commit this phase's run started at; the scope rule counts from it.
+          PHASE_START: ${{ steps.prep.outputs.phase_start }}
           # #29: when the Stop hook stops sending work back, so the agent pushes before the limit.
           FACTORY_STOP_MINUTES: ${{ needs.route.outputs.stop_minutes }}
           # S-53: the guard lets the agent push this branch only.
@@ -430,6 +432,7 @@ jobs:
           FACTORY_MAX_TURNS: ${{ needs.route.outputs.max_turns }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           SLICE: ${{ steps.prep.outputs.slice }}
+          PHASE_START: ${{ steps.prep.outputs.phase_start }}
           ALLOW_WORKFLOWS: ${{ steps.prep.outputs.allow_workflows == 'true' && '1' || '' }}
         run: |
           "$FACTORY_NODE" "$FACTORY_DIR/scripts/phase.mjs" verify "$ISSUE" "$PHASE" "$ATTEMPT"
@@ -481,6 +484,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           SLICE: ${{ steps.prep.outputs.slice }}
+          # #51: a retry keeps this phase's start.
+          PHASE_START: ${{ steps.prep.outputs.phase_start }}
           MODEL: ${{ steps.prep.outputs.model }}
           EFFORT: ${{ steps.prep.outputs.effort }}
           DEFAULT_MODEL: ${{ steps.prep.outputs.default_model }}

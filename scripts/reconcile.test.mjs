@@ -253,6 +253,9 @@ test("dropped dispatch: after 10 quiet minutes the same dispatch is sent again, 
   const { args, comments } = base([issue(188, ["in-progress", "phase:review"]), issue(191, ["ready", "autopilot"])], { lastRunEndedAt: min(11), droppedFor: (i) => (i.number === 188 ? dropped : null) });
   const actions = planReconcile(args);
   assert.deepEqual(actions.find((a) => a.op === "dispatch"), { op: "dispatch", n: 188, inputs: { phase: "implement", attempt: 2, notes: "Review found: the footer overlaps", slice: "3", model: "some-model" } });
+  // #51: a retry's record carries the phase's start, and the replay keeps it.
+  const withStart = planReconcile({ ...args, droppedFor: (i) => (i.number === 188 ? { ...dropped, record: { ...record, phase: "review", start: "a".repeat(40) } } : null) });
+  assert.equal(withStart.find((a) => a.op === "dispatch").inputs.start, "a".repeat(40));
   const note = actions.find((a) => a.op === "comment" && a.n === 188);
   assert.match(note.body, /`implement` was cancelled before it did anything \(https:\/\/github\.com\/o\/r\/actions\/runs\/1\), so the watchdog has started it again/);
   assert.ok(actions.findIndex((a) => a.op === "dispatch") < actions.indexOf(note), "the dispatch comes before its comment");

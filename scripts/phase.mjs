@@ -15,7 +15,7 @@ import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mj
 import { runCheck, scopedChangedFiles, sliceEvidence } from "./evidence.mjs";
 import { VERIFY_FILE, buildRecord, recordStatus, verifyBlock } from "./verify-record.mjs";
 import { loadModels, resolveModel } from "./phase-model.mjs";
-import { RESET_SUBJECT, redesignReset } from "./scope.mjs";
+import { RESET_SUBJECT, phaseStart, redesignReset } from "./scope.mjs";
 import { downloadStoryImages, imagesNote } from "./story-images.mjs";
 import {
   MAX_ATTEMPTS,
@@ -26,9 +26,11 @@ import {
   dispatch,
   editLabels,
   ensureTargetBranch,
+  findDispatchRecord,
   finishSlice,
   fixRoundBrief,
   getIssue,
+  issueComments,
   nextSlice,
   gh,
   ghJson,
@@ -170,6 +172,9 @@ function prepare() {
   }
 
   const reset = phase === "design" ? resetCodeForRedesign() : null;
+  // #51: where this phase's scope window starts. After the sync and the reset, so neither counts;
+  // a step output, so the session can't change what verify reads.
+  setOutput("phase_start", phaseStart({ phase, attempt, head: sh("git", ["rev-parse", "HEAD"]), record: retryRecord() }));
   const sliceInfo = phase === "implement" ? prepareSlice() : null;
 
   // S-75: the story's images, for every phase that reads the story. Research gets none.
@@ -232,6 +237,17 @@ function prepare() {
   setOutput("prompt", `${header}\n\n---\n\n${context}\n\n---\n\n${body}`);
   setOutput("allowed_tools", TOOLS_BY_PHASE[phase].join(","));
   setOutput("images_dir", images?.saved.length ? IMAGES_DIR : "");
+}
+
+/** #51: a retry's dispatch record, which carries the phase's start. Null on a first attempt or when it can't be read. */
+function retryRecord() {
+  if (attempt <= 1 || phase === "implement") return null;
+  try {
+    return findDispatchRecord(issueComments(n))?.record ?? null;
+  } catch (e) {
+    console.log(`dispatch record for #${n} not read: ${e.message}`);
+    return null;
+  }
 }
 
 const IMAGES_DIR = join(process.env.RUNNER_TEMP || "/tmp", `factory-story-images-${n}`);
@@ -351,8 +367,10 @@ function verify() {
     sh("git", ["checkout", "-B", branch, `origin/${branch}`]);
     sh("git", ["reset", "--hard", `origin/${branch}`]);
     sh("git", ["clean", "-fd", "-e", FACTORY_DIR]);
-    // Only this phase's kind of commits count against its scope rule (see scope.mjs).
-    const changedFiles = scopedChangedFiles({ phase, n, base: `origin/${base}`, git: (args) => sh("git", args) });
+    // Only this phase's own commits count against its scope rule (see scope.mjs, #51).
+    const git = (args) => sh("git", args, { stdio: ["pipe", "pipe", "pipe"] });
+    const changedFiles = scopedChangedFiles({ phase, n, base: `origin/${base}`, git, start: process.env.PHASE_START || "" });
+    const protectedFiles = scopedChangedFiles({ phase, n, base: `origin/${base}`, git });
     const slice = phase === "implement" ? currentSliceEvidence() : null;
     result = checkPhase({
       phase,
@@ -360,6 +378,7 @@ function verify() {
       criteria: parseCriteria(issue.body),
       read: readText,
       changedFiles,
+      protectedFiles,
       slice,
     });
     // #35: what this run proved, for Review. advance commits it when the slice passes.
@@ -461,7 +480,7 @@ function advance() {
     if (attempt < MAX_ATTEMPTS) {
       const onDefault = fallback ? `\n\nThe Claude step itself failed on \`${process.env.MODEL}\`, so the retry runs on the default model, \`${fallback}\`.` : "";
       say(`Phase **${phase}**${sliceLabel()}, attempt ${attempt} of ${MAX_ATTEMPTS}, failed its checks ([run](${runUrl})):\n\n${list}${onDefault}\n\nRetrying.`);
-      dispatch({ issue: n, phase, attempt: attempt + 1, slice: process.env.SLICE || "", model: fallback || keepModel, notes: retryNotes(list, process.env.FACTORY_NOTES) });
+      dispatch({ issue: n, phase, attempt: attempt + 1, slice: process.env.SLICE || "", model: fallback || keepModel, notes: retryNotes(list, process.env.FACTORY_NOTES), start: process.env.PHASE_START || "" });
     } else {
       editLabels(n, { add: ["blocked"] });
       say(`Phase **${phase}**${sliceLabel()} failed ${MAX_ATTEMPTS} times, so the story is \`blocked\` ([run](${runUrl})):\n\n${list}\n\nComment \`/revise <notes>\` to retry this phase.`);

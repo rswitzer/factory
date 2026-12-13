@@ -233,3 +233,44 @@ test("settings: the Stop hook runs only with FACTORY_RUN=1", () => {
   runHook({ FACTORY_RUN: "1" });
   assert.equal(readFileSync(marker, "utf8"), "plan");
 });
+
+// ---- #51: the Stop check uses the same scope rule as `phase.mjs verify` ----
+
+const reviewMd = "# Review: #7\n\n## Findings\nNone\n\n## Acceptance criteria\n- AC-1: met: `npm run build` exits 0.\n- AC-2: met: the screenshot shows the home page.\n- AC-3: met: `npm run check` reports 0 errors.\n";
+
+/** The story after Implement, a fix the owner committed by hand, and the Review run that follows it. */
+function reviewFixture({ extra = null } = {}) {
+  const f = fixture();
+  f.write("src/a.ts", "export const a = 2;\n");
+  f.commit("fix the null check by hand");
+  const start = f.git(["rev-parse", "HEAD"]); // prepare's phase_start
+  f.write(`${dir}/review.md`, reviewMd);
+  f.commit("qrspi(#7): review");
+  if (extra) {
+    f.write(extra, "x\n");
+    f.commit("qrspi(#7): review");
+  }
+  f.git(["push", "--quiet", "origin", "story/7-x"]);
+  return { f, start };
+}
+
+test("#51 stop-check: Review may stop after the owner's own fix commit on the branch", () => {
+  const { f, start } = reviewFixture();
+  const d = decide(f, { phase: "review", slice: "", start });
+  assert.equal(d.allow, true, d.reason);
+  // Without the run's start (the rule before #51) the owner's file was blamed on Review.
+  const old = decide(f, { phase: "review", slice: "" });
+  assert.match(old.reason, /phase review may only change docs\/qrspi\/7\/, but changed: src\/a\.ts/);
+});
+
+test("#51 stop-check: a file the Review run itself changes outside docs/qrspi/<n>/ is still sent back", () => {
+  const { f, start } = reviewFixture({ extra: "src/b.ts" });
+  const d = decide(f, { phase: "review", slice: "", start });
+  assert.equal(d.allow, false);
+  assert.match(d.reason, /phase review may only change docs\/qrspi\/7\/, but changed: src\/b\.ts(\n|$)/);
+});
+
+test("#51 stop-check: main() reads the start from PHASE_START", () => {
+  const src = readFileSync(new URL("./stop-check.mjs", import.meta.url), "utf8");
+  assert.match(src, /start: env\.PHASE_START \|\| ""/);
+});
