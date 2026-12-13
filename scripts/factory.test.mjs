@@ -165,7 +165,11 @@ test("slices: progress routing, retry, and hand-off after the last slice", async
   progress = finishSlice(finishSlice(progress, 2), 3);
   // After the last slice nothing is next: advance runs the Implement finish instead.
   assert.equal(nextSlice(progress), null);
-  assert.throws(() => startSlice(progress, { planHash: "p1", total: 3, head: "ddd", slice: "" }), /no slice to run/);
+  // #50: with no slice named (a `/revise`), the rerun is the last slice as a fix round, not a crash.
+  const again = startSlice(progress, { planHash: "p1", total: 3, head: "ddd", slice: "" });
+  assert.deepEqual([again.slice, again.changed, again.progress.current, again.progress.start, again.progress.done], [3, true, 3, "ddd", [1, 2, 3]]);
+  // A slice number outside the plan is still refused.
+  assert.throws(() => startSlice(progress, { planHash: "p1", total: 3, head: "ddd", slice: "4" }), /no slice to run/);
   // A new plan (after a design revision) starts the count over.
   ({ progress, slice } = startSlice(progress, { planHash: "p2", total: 2, head: "eee", slice: "" }));
   assert.deepEqual([slice, progress.done, progress.slices], [1, [], 2]);
@@ -385,6 +389,42 @@ test("a fix round (Review or ci sent the story back) needs a fix commit, not eve
   assert.match(check(evidence(["qrspi(#7): implement slice 2 of 2"])).join("\n"), /no fix commit "#7 step <k>: fix …"/);
   // A first run of the slice still needs every step.
   assert.match(check({ ...fixed, redo: false }).join("\n"), /no commit "#7 step 2: …" for plan step 2/);
+});
+
+test("#50: /revise after a failed fix round reruns the last slice as a fix round", async () => {
+  const { startSlice, fixRoundBrief } = await import("./lib.mjs");
+  const { sliceEvidence } = await import("./evidence.mjs");
+  const { checkSlice } = await import("./check-phase.mjs");
+  const plan = "### Slice 1: a\n1. One\n   Verify: `true`\n### Slice 2: b\n2. Two\n   Verify: `true`\n### Slice 3: c\n3. Three\n   Verify: `true`\n4. Four\n   Verify: `true`\n";
+  const docs = { plan, implement: "### Slice 1\n### Slice 2\n### Slice 3\n" };
+  const structureMd = "## Slices\n1. a\n   Checkpoint: `true`\n2. b\n   Checkpoint: `true`\n3. c\n   Checkpoint: `true`\n";
+  const head = "c".repeat(40);
+  // The state the issue reproduces: every slice done, nothing current, and `/revise` sends no slice.
+  const { progress, slice, changed } = startSlice({ planHash: "h", slices: 3, done: [1, 2, 3], current: null, start: null }, { planHash: "h", total: 3, head, slice: "" });
+  assert.deepEqual([slice, changed, progress.current, progress.start], [3, true, 3, head]);
+  // prepare hands that slice number to verify (the workflow's SLICE), which reads it as a fix round.
+  const evidence = (subjects) =>
+    sliceEvidence({
+      n: 7,
+      dir: "docs/qrspi/7",
+      slice: String(slice),
+      progress,
+      structureMd,
+      git: (args) => (args[0] === "log" ? subjects.map((s, i) => `${String(i).repeat(40)} ${s}`).join("\n") : ""),
+      run: (name, command) => ({ name, command, ok: true, output: "" }),
+    });
+  const check = (ev) => {
+    const errors = [];
+    checkSlice({ slice: ev, issueNumber: 7, dir: "docs/qrspi/7", docs, errors });
+    return errors;
+  };
+  const fixed = evidence(["#7 step 4: fix the null check"]);
+  assert.equal(fixed.redo, true);
+  // One fix commit is enough: step 3 isn't asked for again.
+  assert.deepEqual(check(fixed), []);
+  assert.match(check(evidence(["qrspi(#7): implement slice 3 of 3"])).join("\n"), /no fix commit "#7 step <k>: fix …"/);
+  // The prompt says so too: a `/revise` carries only the owner's notes, not Review's "don't redo them".
+  assert.match(fixRoundBrief(7, slice), /Slice 3 was already done: this run is a fix round.*don't redo them.*"#7 step <k>: fix <summary>"/);
 });
 
 test("a retry keeps the notes the phase started with, and doesn't nest them on the next retry", async () => {

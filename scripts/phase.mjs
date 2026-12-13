@@ -27,6 +27,7 @@ import {
   editLabels,
   ensureTargetBranch,
   finishSlice,
+  fixRoundBrief,
   getIssue,
   nextSlice,
   gh,
@@ -292,13 +293,16 @@ function prepareSlice() {
   }
   const s = slices.find((x) => x.n === k);
   const last = k === slices.length;
+  const redo = progress.done.includes(k); // #50: same test as sliceEvidence's `redo`
   const brief = [
     "",
     `## This run: slice ${k} of ${slices.length}${s.name ? ` (${s.name})` : ""}`,
     progress.done.length
       ? `Slices ${progress.done.join(", ")} are done and pushed. \`${dir}/implementation.md\` says what they did; build on them, don't redo them.`
       : "This is the first slice.",
-    `Do exactly these plan steps, then add a \`### Slice ${k}\` entry to \`${dir}/implementation.md\`, commit and push:`,
+    redo
+      ? fixRoundBrief(n, k)
+      : `Do exactly these plan steps, then add a \`### Slice ${k}\` entry to \`${dir}/implementation.md\`, commit and push:`,
     "",
     ...s.steps.map((st) => `${st.n}. ${st.text.trim()}`),
     "",
