@@ -29,7 +29,18 @@ A command above that **exited 0** on the code under review is proof for every ac
 - a weakened test or check (as above) without a justification a criterion requires;
 - a change outside the story's scope.
 
-Mark a blocking finding **serious** when it can't wait for one more Implement run: a security problem, data loss, or a test or check weakened to hide a failure. Style, naming, duplication and cleanup are **non-blocking**; they go on the PR as comments only.
+Mark a blocking finding **serious** when it can't wait for one more Implement run: a security problem, data loss, or a test or check weakened to hide a failure.
+
+Mark a blocking finding **needs-owner** when another Implement run can't fix it, because the owner has to decide:
+- an acceptance criterion contradicts another AC or the approved design;
+- the fix needs a change outside the story's scope;
+- the fix needs a product decision (what the feature should do, not how).
+
+Don't use **needs-owner** for a bug that is merely hard to fix: Implement gets more rounds for that.
+
+Style, naming, duplication and cleanup are **non-blocking**; they go on the PR as comments only.
+
+**Earlier rounds.** If this isn't the story's first review, the story's comments ("Review found blocking problems … round k of N") list what earlier rounds found. Check those fixes still hold: a fix that undid an earlier one is a new blocking finding.
 
 ## Write `{{DIR}}/review.md` (checked)
 ```
@@ -38,6 +49,7 @@ Mark a blocking finding **serious** when it can't wait for one more Implement ru
 ## Findings
 - **blocking** (`path/to/file.ts:42`): what is wrong and what it breaks.
 - **blocking, serious** (`tests/x.test.ts:10`): ...
+- **blocking, needs-owner** (`docs/qrspi/{{ISSUE}}/design.md:12`): AC-2 asks for X, the approved design says Y.
 - **non-blocking** (`path/to/file.ts:7`): ...
 
 ## Acceptance criteria
@@ -48,4 +60,4 @@ Mark a blocking finding **serious** when it can't wait for one more Implement ru
 - Every AC from the story appears, `met` or `unmet`, with evidence. `[human]` ACs: say what the reviewer should look at and mark them `met` if the code side is done.
 - Change no file except `review.md`. Commit it with the message "qrspi(#{{ISSUE}}): review" and run `git push origin {{BRANCH}}`.
 
-The workflow decides what happens next from `review.md`: nothing blocking means the PR goes to the reviewer; blocking findings send the story back to Implement once; blocking again, or anything serious, stops the story for the reviewer.
+The workflow decides what happens next from `review.md`: nothing blocking means the PR goes to the reviewer. Blocking findings send the story back to Implement, up to the project's `reviewRounds` (default 3), while each review finds fewer blocking problems (findings plus unmet ACs) than the one before. A **serious** or **needs-owner** finding stops the story for the owner at once, and so do running out of rounds or a round that made no progress.

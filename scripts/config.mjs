@@ -34,6 +34,9 @@ export const DEFAULTS = {
   // Commands that run only in ci on the PR (a slow UI suite, say). A slice's checkpoint and a plan
   // step's `Verify:` may not run one whole; ci runs it once, after Review, and a failure goes back to Implement.
   prOnlyChecks: [],
+  // #26: how many times Review may send a story back to Implement before it stops for the owner.
+  // 1 is the behaviour before #26 (one fix round).
+  reviewRounds: 3,
 };
 
 /** #34: the range allowed for limits.maxTurns. */
@@ -101,6 +104,7 @@ export function validateConfig(obj) {
   if ("testPorts" in obj && (!Array.isArray(obj.testPorts) || obj.testPorts.some((p) => !Number.isInteger(p) || p < 1024 || p > 65535))) {
     errors.push("testPorts must be a list of port numbers from 1024 to 65535");
   }
+  if ("reviewRounds" in obj && (!Number.isInteger(obj.reviewRounds) || obj.reviewRounds < 1 || obj.reviewRounds > 10)) errors.push("reviewRounds must be a whole number from 1 to 10");
   if ("prOnlyChecks" in obj) {
     if (!Array.isArray(obj.prOnlyChecks) || obj.prOnlyChecks.some((c) => typeof c !== "string" || !c.trim())) errors.push("prOnlyChecks must be a list of commands");
     else {
