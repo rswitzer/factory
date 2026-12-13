@@ -6,6 +6,7 @@ import { isPaused } from "./is-paused.mjs";
 import { lintStoryAI } from "./lint-story.mjs";
 import { laneFor, pickNext } from "./next-story.mjs";
 import { finishLog } from "./log-comment.mjs";
+import { syncBatchPr } from "./batch-summary.mjs";
 import { holdsPicker } from "./minutes.mjs";
 import {
   comment,
@@ -13,6 +14,8 @@ import {
   currentPhase,
   editLabels,
   ensureLabels,
+  featureMergeAction,
+  finishHandMerge,
   getIssue,
   gh,
   ghJson,
@@ -203,18 +206,31 @@ if (name === "workflow_dispatch") {
   // Close the story here too: "Closes #n" may already have closed it, and completeStory handles both.
   const n = issueFromBranch(event.pull_request.head.ref);
   const intoDefault = event.pull_request.base.ref === event.repository.default_branch;
-  const labels = n ? labelNames(getIssue(n)) : [];
+  const story = n ? getIssue(n) : null;
+  const labels = story ? labelNames(story) : [];
   const early = n && !labels.includes("in-review");
+  const EARLY = `PR #${event.pull_request.number} was merged before this story reached \`in-review\`, so only its planning notes landed. The story stays open and continues where it was. Merge story PRs only after the issue says **Ready for review**.`;
   if (n && !intoDefault) {
-    // S-46: merged into a feature branch (e.g. an overnight batch). The story finishes when that reaches main.
-    emit({}, `PR #${event.pull_request.number} merged into ${event.pull_request.base.ref}, not ${event.repository.default_branch}; #${n} stays open`);
+    // #52: an autopilot story's PR that the owner merged into its feature branch finishes the story
+    // (the factory's comments say "or merge it yourself"). The factory's own merge never comes here.
+    const { action, why } = featureMergeAction(event, story);
+    const base = event.pull_request.base.ref;
+    if (action === "complete") {
+      finishHandMerge({ n, prNumber: event.pull_request.number, base }, { complete: completeStory, summary: finishLog, syncBatch: (branch) => syncBatchPr({ branch }), pick });
+    } else if (action === "early") {
+      comment(n, EARLY);
+      emit({}, `PR #${event.pull_request.number} merged early into ${base}; #${n} stays open`);
+    } else {
+      // S-46: merged into some other branch. The story finishes when its own PR reaches its base.
+      emit({}, `PR #${event.pull_request.number} merged into ${base}, not ${event.repository.default_branch}; #${n} stays open (${why})`);
+    }
   } else if (n && labels.includes("manual")) {
     // S-46: manual stories never reach in-review; merging their PR into main completes them.
     completeStory(n, event.pull_request.number);
     pick(`manual story #${n}'s PR #${event.pull_request.number} merged`);
   } else if (early) {
     // Merged before Implement finished: only QRSPI notes landed. Keep the story open and in place.
-    comment(n, `PR #${event.pull_request.number} was merged before this story reached \`in-review\`, so only its planning notes landed. The story stays open and continues where it was. Merge story PRs only after the issue says **Ready for review**.`);
+    comment(n, EARLY);
     emit({}, `PR #${event.pull_request.number} merged early; #${n} stays open`);
   } else if (n) {
     completeStory(n, event.pull_request.number);

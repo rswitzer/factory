@@ -391,6 +391,47 @@ export function completeStory(n, prNumber) {
   if (issue.state === "OPEN") gh(["issue", "close", String(n), "--comment", `Merged in #${prNumber}.`]);
 }
 
+/**
+ * #52: what the router does when someone other than the factory merges a story PR into a branch
+ * that isn't the default one. `event` is the pull_request event; `issue` is the story (or null).
+ *   "complete": an open autopilot story whose `Target branch` is that branch, already `in-review`.
+ *               The factory's own comments tell the owner they may merge such a PR by hand, and
+ *               nothing else would ever close the story: the batch PR's merge has no story branch.
+ *   "early":    the same story before it reached `in-review`: only part of it landed.
+ *   "open":     any other story (S-46): it is not on autopilot, or its target is another branch.
+ * Returns { action, why }.
+ */
+export function featureMergeAction(event, issue) {
+  const base = event?.pull_request?.base?.ref || "";
+  if (!issue || issue.state !== "OPEN") return { action: "open", why: "the story is not open" };
+  if (!isAutopilot(issue)) return { action: "open", why: "the story is not on autopilot" };
+  const target = parseTargetBranch(issue.body);
+  if (target !== base) return { action: "open", why: `the story's target branch is ${target}` };
+  if (!labelNames(issue).includes("in-review")) return { action: "early", why: "the story had not reached in-review" };
+  return { action: "complete", why: `an autopilot story's PR merged by hand into its target branch` };
+}
+
+/**
+ * #52: finish a story whose PR someone merged into its feature branch, the way automerge.mjs does
+ * after its own merge: close the story, write the usage summary, sync the batch PR, run the picker.
+ * The steps are passed in (route.mjs gives the real ones). A failed summary or batch sync is logged
+ * and doesn't stop the rest: the story is closed by then, and the queue must still move.
+ */
+export function finishHandMerge({ n, prNumber, base }, { complete, summary, syncBatch, pick, log = console.log }) {
+  complete(n, prNumber);
+  try {
+    summary(n);
+  } catch (e) {
+    log(`log summary for #${n} not written: ${e.message}`);
+  }
+  try {
+    log(`batch PR for ${base}: ${syncBatch(base)}`);
+  } catch (e) {
+    log(`batch PR for ${base} not updated: ${e.message}`);
+  }
+  pick(`autopilot story #${n}'s PR #${prNumber} was merged by hand into ${base}`);
+}
+
 export function currentPhase(issue) {
   const p = labelNames(issue).find((l) => l.startsWith("phase:"));
   return p ? p.slice("phase:".length) : null;

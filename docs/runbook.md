@@ -46,7 +46,7 @@ A story's state is its labels: `in-progress` is the lock, one `phase:*` label sa
 gh workflow run factory.yml -f issue=<n> -f phase=<questions|research|design|structure|plan|implement|review> -f attempt=1
 ```
 
-- **`ci` failed on a story's PR:** the first failure goes back to Implement by itself. After the second the story is `blocked` and the PR is yours: fix it on the branch (each push runs `ci`), then merge it.
+- **`ci` failed on a story's PR:** the first failure goes back to Implement by itself. After the second the story is `blocked` and the PR is yours: fix it on the branch (each push runs `ci`), then merge it. Merging an autopilot story's PR into its feature branch closes the story and starts the next one, like the factory's own merge (#52).
 - **`in-progress` and `in-review` but nothing is running:** the job that waits for `ci` died. Start it again: `gh workflow run factory.yml -f issue=<n> -f phase=ci`. The watchdog's `Action needed:` comment says the same, and the rerun takes `blocked` off. `/revise` does nothing here: the story has no phase label.
 - **Release the lock entirely** (give up on the story for now): remove `in-progress`, `blocked` and the `phase:*` label, then `gh workflow run factory.yml` to let the next story start.
 

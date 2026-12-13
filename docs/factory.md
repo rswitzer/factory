@@ -33,6 +33,8 @@ Add the `autopilot` label to a story to run it without stopping. Questions take 
 
 Before merging, the merge job re-reads `implementation.md` on the PR's head commit (S-31). If an acceptance criterion is missing from "How to review", or an `[auto]` one is described as not done, not proved, skipped, partial and so on, it doesn't merge: the story gets `blocked` and a comment lists the unmet ACs. The phrase list is `UNMET_PHRASES` in `scripts/check-phase.mjs`, and the last Implement slice runs the same check. When it does merge, its comment lists the `[human]` criteria that weren't reviewed before going live.
 
+**Merging an autopilot PR yourself (#52).** When autopilot doesn't merge (unmet criteria, a second `ci` failure, `ci` didn't finish, no `ci.yml`), its comment says you may merge the PR yourself. Merging it into the story's feature branch finishes the story the same way the factory's own merge does: the story gets `done` and is closed, its log comment gets the usage summary, the batch PR for the branch is opened or updated, and the picker starts the next story. This applies to an open story that has `autopilot` and `in-review` and whose `Target branch` is the branch the PR merged into. A PR merged into a feature branch for any other story leaves the story open, and so does one merged before the story reached `in-review` (the story gets a comment saying so). If you took `autopilot` off the story first, put it back before you merge, or close the story yourself afterwards.
+
 ## Who the factory acts as
 
 The factory acts as the `rswitzer-factory` GitHub App (ADR-013), so its PRs, merges, labels and comments show as `rswitzer-factory[bot]`, not as the owner. (Commits are authored `claude[bot]`, the git user the Claude step sets.)
@@ -121,7 +123,7 @@ The project's `reconcile.yml` caller (written by `/factory-init`) runs `scripts/
 
 - **QRSPI cleanup (S-50).** On its scheduled and manual passes, the watchdog finds `docs/qrspi/<n>/` folders whose stories are closed and `done`, and opens one PR, `chore: remove merged QRSPI docs`, from a `chore/qrspi-cleanup-<date>` branch that deletes them (only `docs/qrspi/` changes, and history keeps everything). It opens no second PR while one is open. Open, in-progress and unmerged stories keep their folders, because `ci` and the autopilot merge guard read them while a PR is open. Merge it when you like.
 
-The same story fixed three picker bugs: a blocker that's a merged PR now counts as closed; merging a `manual` story's PR into `main` completes it and starts the picker (no more "merged early" comment), while a merge into a feature branch leaves the story open; and the route job claims the story it picks (`in-progress`) and route runs go one at a time, so two events can't start the same story twice.
+The same story fixed three picker bugs: a blocker that's a merged PR now counts as closed; merging a `manual` story's PR into `main` completes it and starts the picker (no more "merged early" comment), while a merge into a feature branch leaves the story open (except an autopilot story's own PR into its target branch, which finishes it: #52); and the route job claims the story it picks (`in-progress`) and route runs go one at a time, so two events can't start the same story twice.
 
 ### The story linter (S-45, AI judge #25)
 When `ready` is added, the router runs `scripts/lint-story.mjs` on the story first. If it finds a problem, the factory doesn't start: it removes `ready`, adds `needs-clarification`, and comments each problem. Fix the issue, remove `needs-clarification` and add `ready` again. Run it yourself with `node scripts/lint-story.mjs <issue-number | body-file> [--autopilot]` (exit 1 with the problems printed, so a story-intake skill can call it).
@@ -202,7 +204,7 @@ Marking the PR ready starts its one `ci` run (drafts skip `ci`). A second job (`
 - **`ci` fails again:** `blocked`, an **Action needed:** comment, and the issue assigned to the owner. The lock is released. For a guided story the next story starts.
 - **`ci` hasn't finished after 25 minutes:** a guided story goes to the reviewer with a note to check `ci` on the PR; an autopilot story doesn't merge and says how to try again.
 - **The project has no `ci.yml` workflow:** there is nothing to wait for. A guided story goes to the reviewer at once, with a note that nothing ran on the PR; an autopilot story doesn't merge.
-- **You merge or close the PR during the wait:** the job does nothing more. The router's run for the merge finishes the story.
+- **You merge or close the PR during the wait:** the job does nothing more. The router's run for the merge finishes the story. That holds for an autopilot story too: your merge into its feature branch finishes it (#52; see "Autopilot"). An autopilot story's PR closed without merging fails the job, because the story is still open with nothing to merge.
 
 ### PR-only checks (`prOnlyChecks`)
 A slow suite doesn't have to run in every slice. List its command in the config's `prOnlyChecks` (the first project lists `npm run test:ui`) and it runs once per story, in the project's `ci` on the PR:

@@ -1,0 +1,13 @@
+{
+  "action": "closed",
+  "number": 30,
+  "pull_request": {
+    "number": 30,
+    "merged": true,
+    "title": "S-014: x",
+    "head": { "ref": "story/14-x" },
+    "base": { "ref": "feature/batch" }
+  },
+  "repository": { "default_branch": "main", "owner": { "login": "the-owner" } },
+  "sender": { "login": "the-owner" }
+}

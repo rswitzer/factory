@@ -126,8 +126,11 @@ async function main(n, { waitMinutes = Number(process.env.AUTOMERGE_WAIT_MINUTES
     console.log(`#${n} was closed during the wait; nothing to do`);
     return;
   }
-  if (ghJson(["pr", "view", String(pr.number), "--json", "state"])?.state !== "OPEN") {
-    if (auto) throw new Error(`PR #${pr.number} was merged or closed during the wait, but #${n} is still open`);
+  const prState = ghJson(["pr", "view", String(pr.number), "--json", "state"])?.state;
+  if (prState !== "OPEN") {
+    // #52: the owner merged an autopilot story's PR by hand; the router's pull_request run finishes
+    // the story (it may not have got there yet). A PR closed without merging is still an error.
+    if (auto && prState !== "MERGED") throw new Error(`PR #${pr.number} was closed during the wait, but #${n} is still open`);
     console.log(`PR #${pr.number} was merged or closed during the wait; nothing to do`);
     return;
   }
