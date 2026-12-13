@@ -39,7 +39,8 @@ export const REQUIRED = {
 
 // S-54: a finding is "- **blocking**" or "- **non-blocking**" (", serious" marks one that stops the
 // story at once) followed by a file reference; an AC line is "- AC-n: met|unmet: <evidence>".
-export const FINDING = /^\s*[-*]\s+\*\*(blocking|non-blocking)(,\s*serious)?\*\*/i;
+// #26: ", needs-owner" marks a blocking finding only the owner can settle (stops the story at once).
+export const FINDING = /^\s*[-*]\s+\*\*(?:blocking(?:,\s*(?:serious|needs-owner))?|non-blocking)\*\*/i;
 export const AC_LINE = /^\s*[-*]\s+(AC-\d+)\s*(?:\[(?:auto|human)\])?\s*:\s*(met|unmet)\b\s*[:—-]?\s*(.*)$/i;
 
 // Plan and later phases may send the story back to the Design gate.

@@ -47,7 +47,7 @@ Its pushes to a story branch start `ci` on the PR (a draft PR waits for `ready_f
 | `needs-clarification` | Questions for the reviewer |
 | `awaiting-approval` | Design ready for review |
 | `in-review` | PR ready; with `in-progress`, the factory is waiting for `ci` on it; alone, it waits on the reviewer |
-| `blocked` | 3 failed attempts in one phase, a stall, a merge conflict, a blocking review or a second `ci` failure; `/revise` to retry (a stalled or failed wait for `ci` says what to do instead) |
+| `blocked` | 3 failed attempts in one phase, a stall, a merge conflict, a Review stop rule (#26) or a second `ci` failure; `/revise` to retry (a stalled or failed wait for `ci` says what to do instead) |
 | `manual` | Touches `.github/` or settings; done in an interactive session, never by the factory |
 | `done` | Merged |
 | `do-not-merge` | (PR) story still in progress: review the notes, don't merge |
@@ -162,10 +162,18 @@ The picker, the linter, the router and the watchdog all ignore `canary` issues, 
 **Cost cap:** three fixtures, one run each, once a week. `bad-acs` runs only the linter (one small-model call), and the lint evals add 4 small-model calls, so a week costs 6 phase runs (Questions, Research and Design for `doc-edit` and `injection`), about 1.5 hours of runner time and roughly the usage of half a small story. To add a fixture, raise the cap here first.
 
 ### Review after Implement (S-54)
-After Implement's last slice, a fresh run on the strongest model (`review` in `models.json`: opus, effort high) reviews the story before the reviewer sees it. It runs Claude Code's built-in `/code-review high <PR> --comment` (bug pass, comments on the PR), then checks every acceptance criterion, scope, and weakened tests itself (story pass), and writes `docs/qrspi/<n>/review.md`: findings tagged **blocking** or **non-blocking** (", serious" for ones that can't wait) with file references, and every AC marked met or unmet with evidence. It also gets the `verify.json` record (see below) as proof of the commands the workflow ran. `check-phase.mjs` validates the file; `decide-review.mjs` decides:
+After Implement's last slice, a fresh run on the strongest model (`review` in `models.json`: opus, effort high) reviews the story before the reviewer sees it. It runs Claude Code's built-in `/code-review high <PR> --comment` (bug pass, comments on the PR), then checks every acceptance criterion, scope, and weakened tests itself (story pass), and writes `docs/qrspi/<n>/review.md`: findings tagged **blocking** or **non-blocking** (", serious" for ones that can't wait, ", needs-owner" for ones only the owner can settle) with file references, and every AC marked met or unmet with evidence. It also gets the `verify.json` record (see below) as proof of the commands the workflow ran. `check-phase.mjs` validates the file; `decide-review.mjs` decides:
 - nothing blocking and every AC met: the PR goes ready (`in-review`) and the factory waits for `ci` on it (next section);
-- blocking, the first time: back to Implement once (the last slice reruns with the findings as notes), then Review again;
-- blocking again, or anything serious: `blocked`, an **Action needed:** comment, and the issue assigned to the owner.
+- blocking, and no stop rule fires: back to Implement (the last slice reruns with the findings as notes, plus every earlier round's findings so a fix can't undo an earlier one), then Review again. The comment says "round k of N" and the blocking problem count at the last review and now;
+- blocking, and a stop rule fires: `blocked`, an **Action needed:** comment naming the rule, and the issue assigned to the owner.
+
+The stop rules (#26), checked in this order:
+- `serious`: a **blocking, serious** finding, on any review;
+- `needs-owner`: a **blocking, needs-owner** finding: an AC that contradicts another AC or the approved design, a fix outside the story's scope, or a product decision. The comment lists these first;
+- `max rounds`: Implement has had `reviewRounds` fix rounds (config, default 3; `1` is the old one-round rule);
+- `no progress`: this review's blocking problems (findings plus unmet ACs) aren't fewer than the previous review's.
+
+The rounds are counted from the `<!-- factory-review:... -->` markers on the story's comments. A stop comment or a `/revise` resets the count, so a story the owner sends back gets a new budget of rounds.
 "Blocking" is defined in `phases/review.md`: correctness bugs, unmet criteria, weakened tests or checks, and changes outside scope. Review writes only `review.md` (the guard enforces it).
 
 ### The wait for ci

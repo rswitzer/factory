@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { checkPhase, contradictionComment } from "./check-phase.mjs";
 import { denialNote, logRun, rowFromEnv } from "./log-comment.mjs";
-import { backNotes, decideReview, REVIEW_MARKER } from "./decide-review.mjs";
+import { backComment, backNotes, blockedComment, decideReview, reviewHistory } from "./decide-review.mjs";
 import { LABEL, labelGrantedByOwner } from "./allow-workflows.mjs";
 import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mjs";
 import { runCheck, scopedChangedFiles, sliceEvidence } from "./evidence.mjs";
@@ -423,10 +423,10 @@ function workflowsAllowed() {
   return labelGrantedByOwner(events, process.env.GITHUB_REPOSITORY_OWNER || "");
 }
 
-/** How many earlier Review runs on this story were blocking (S-54: one fix round, then the owner). */
-function priorBlockingReviews() {
+/** #26: the fix rounds since the last stop or `/revise`, from the review markers on the story. */
+function reviewRounds() {
   const { comments } = ghJson(["issue", "view", String(n), "--json", "comments"]);
-  return comments.filter((c) => (c.body || "").includes(REVIEW_MARKER("blocking"))).length;
+  return reviewHistory(comments);
 }
 
 /** The other story holding the serial lock (in-progress, not a canary), or null. */
@@ -562,19 +562,20 @@ function advance() {
       break;
     }
     case "review": {
-      const prior = priorBlockingReviews();
-      const verdict = decideReview({ reviewMd: readText(`${dir}/review.md`), priorBlocking: prior });
+      // #26: Review sends the story back while each fix round makes progress, up to reviewRounds.
+      const history = reviewRounds();
+      const verdict = decideReview({ reviewMd: readText(`${dir}/review.md`), history, maxRounds: loadConfig().reviewRounds });
       const link = `[review.md](${fileUrl("review.md")})`;
       if (verdict.action === "back") {
-        say(`${REVIEW_MARKER("blocking")}**Review found blocking problems** (${link}); Implement fixes them once:\n${verdict.problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}`);
-        dispatch({ issue: n, phase: "implement", slice: String(readProgress()?.slices || 1), notes: backNotes(verdict.problems) });
+        say(backComment(verdict, link));
+        dispatch({ issue: n, phase: "implement", slice: String(readProgress()?.slices || 1), notes: backNotes(verdict.problems, history.map((r) => r.problems)) });
         break;
       }
       if (verdict.action === "blocked") {
         // Keep phase:review: route only takes `/revise` on a story with a phase label, and this comment asks for one.
         editLabels(n, { add: ["blocked"] });
         gh(["issue", "edit", String(n), "--add-assignee", process.env.GITHUB_REPOSITORY_OWNER || ""]);
-        say(`${REVIEW_MARKER("blocking")}Action needed: @${process.env.GITHUB_REPOSITORY_OWNER}, **Review stopped this story** (${link})${verdict.serious?.length ? " with a serious finding" : prior ? ", blocking again after one fix" : ""}:\n${verdict.problems.map((p) => `- ${p.replace(/^[-*]\s+/, "")}`).join("\n")}\n\nFix it on the branch and comment \`/revise <notes>\`, or close the story.`);
+        say(blockedComment(verdict, link, process.env.GITHUB_REPOSITORY_OWNER || ""));
         break;
       }
       // Marking the PR ready starts its ci run (ready_for_review); drafts skip ci (S-39).
