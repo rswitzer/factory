@@ -21,6 +21,7 @@ import {
   MAX_ATTEMPTS,
   PHASES,
   prOnlyNote,
+  retargetPr,
   retryNotes,
   comment,
   dispatch,
@@ -160,6 +161,9 @@ function prepare() {
   // An autopilot story's feature branch is created from the default branch the first time (S-40).
   if (ensureTargetBranch(base) === "created") console.log(`created ${base} from the default branch`);
   if (process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `STORY_BASE=${base}\n`);
+  // #53: `autopilot` was added after the draft PR was opened. Move the PR before the phase syncs with the feature branch.
+  const movedFrom = retargetPr({ pr: open, base, autopilot: isAutopilot(issue) });
+  if (movedFrom) comment(n, `**Autopilot:** ${open.url} now targets \`${base}\` (it was opened against \`${movedFrom}\`, before this story was on autopilot).`);
 
   if (remoteBranchExists()) {
     sh("git", ["fetch", "origin", branch, base]);
@@ -416,7 +420,7 @@ const CANARY_PR = { number: null, url: "(canary: no PR)", labels: [] };
 
 function findPr() {
   if (isCanary(issue)) return null;
-  const prs = ghJson(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url,labels"]) || [];
+  const prs = ghJson(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url,labels,baseRefName"]) || [];
   return prs.length ? { ...prs[0], labels: labelNames(prs[0]) } : null;
 }
 

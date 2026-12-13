@@ -9,6 +9,7 @@ import { finishLog } from "./log-comment.mjs";
 import { syncBatchPr } from "./batch-summary.mjs";
 import { holdsPicker } from "./minutes.mjs";
 import {
+  autopilotAddedRefusal,
   comment,
   completeStory,
   currentPhase,
@@ -159,8 +160,15 @@ if (name === "workflow_dispatch") {
   const issue = getIssue(n);
   const phase = currentPhase(issue);
   const labels = labelNames(issue);
+  const refusal = issue.state === "OPEN" ? autopilotAddedRefusal(issue) : null;
   if (issue.state !== "OPEN") emit({}, `#${n} is closed`);
-  else if (labels.includes("needs-clarification") && phase === "questions") {
+  else if (refusal) {
+    // #53: the story is already in QRSPI and has no feature branch to merge into. Say so now; its
+    // next phase would crash on it without a comment. Nothing else comes off, and no phase starts.
+    editLabels(n, { add: ["blocked"] });
+    comment(n, refusal);
+    emit({}, `autopilot refused on #${n}: no valid target branch`);
+  } else if (labels.includes("needs-clarification") && phase === "questions") {
     editLabels(n, { remove: ["needs-clarification"] });
     comment(n, "**Autopilot:** going ahead with the default answers in questions.md.");
     emit({ issue: n, phase: "research", notes: "Autopilot: the reviewer did not answer; use the default given for each question." }, "autopilot took the question defaults");

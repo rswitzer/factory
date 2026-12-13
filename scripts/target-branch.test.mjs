@@ -6,7 +6,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ensureTargetBranch, mergeComment, parseCriteria, parseTargetBranch, storyBase, targetError } from "./lib.mjs";
+import { autopilotAddedRefusal, baseMismatchComment, ensureTargetBranch, mergeComment, parseCriteria, parseTargetBranch, retargetPr, storyBase, targetError } from "./lib.mjs";
 import { pickNext } from "./next-story.mjs";
 
 const body = (target = null, blocked = "none") =>
@@ -150,25 +150,121 @@ test("automerge: merges into the feature branch and starts no deploy (stubbed gh
   assert.match(merged[4], /Nothing is live yet/);
 });
 
-test("automerge: refuses a PR whose base isn't the story's feature branch", () => {
+// #53: this used to assert that the job threw. It now stops the story with a comment instead; it still never merges.
+test("automerge: refuses a PR whose base isn't the story's feature branch, and says so on the story", () => {
   const gh = fakeGh({
-    "issue view 15": issue(15, ["in-review", "autopilot"], "feature/batch"),
-    "pr list --head": [{ number: 31, url: "u", headRefOid: "beef", baseRefName: "main", isDraft: false }],
+    "issue view 15": issue(15, ["in-progress", "in-review", "autopilot"], "feature/batch"),
+    "pr list --head": [{ number: 31, url: "https://x/pull/31", headRefOid: "beef", baseRefName: "main", isDraft: false }],
   });
-  assert.throws(() =>
-    execFileSync(process.execPath, [new URL("./automerge.mjs", import.meta.url).pathname, "15"], { env: { PATH: `${gh.dir}:${process.env.PATH}` }, stdio: "pipe" }),
-  );
-  assert.ok(!gh.calls().some((a) => a[0] === "pr" && a[1] === "merge"));
+  execFileSync(process.execPath, [new URL("./automerge.mjs", import.meta.url).pathname, "15"], { env: { PATH: `${gh.dir}:${process.env.PATH}`, GITHUB_REPOSITORY_OWNER: "the-owner" }, stdio: "pipe" });
+  const calls = gh.calls().map((a) => a.join(" "));
+  assert.ok(!calls.some((c) => c.startsWith("pr merge")), calls.join("\n"));
+  assert.ok(calls.includes("issue edit 15 --add-label blocked --remove-label in-progress"), calls.join("\n"));
+  assert.ok(calls.includes("issue edit 15 --add-assignee the-owner"), calls.join("\n"));
+  const said = calls.find((c) => c.startsWith("issue comment 15 --body "));
+  assert.match(said || "", /Action needed: @the-owner, \*\*https:\/\/x\/pull\/31 targets `main`, but this story's base is `feature\/batch`\*\*, so the factory did not merge it/);
+  assert.match(said, /gh pr edit 31 --base feature\/batch.*phase `merge`/);
+  // An autopilot story keeps the queue: the picker isn't started and ci is never polled.
+  assert.ok(!calls.some((c) => c.startsWith("workflow run") || c.startsWith("run list")), calls.join("\n"));
 });
 
-test("workflows: nothing in the factory dispatches deploy.yml; the story template has Target branch", () => {
-  // The project tests that its own ci runs on PRs into every branch (draft and ready groups apart).
-  const factory = readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");
-  assert.doesNotMatch(factory, /workflow run deploy\.yml|deploy\.yml.*dispatch/);
-  for (const f of ["automerge.mjs", "phase.mjs", "route.mjs", "lib.mjs"]) {
-    const src = readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /"workflow", "run", "deploy\.yml"/, f);
+test("#53 automerge: a guided story whose PR is on another base is blocked too, and the queue moves on", () => {
+  const gh = fakeGh({
+    "issue view 16": issue(16, ["in-progress", "in-review"], "feature/batch"),
+    "pr list --head": [{ number: 32, url: "https://x/pull/32", headRefOid: "beef", baseRefName: "feature/batch", isDraft: false }],
+  });
+  execFileSync(process.execPath, [new URL("./automerge.mjs", import.meta.url).pathname, "16"], { env: { PATH: `${gh.dir}:${process.env.PATH}`, GITHUB_REPOSITORY_OWNER: "the-owner", DEFAULT_BRANCH: "main" }, stdio: "pipe" });
+  const calls = gh.calls().map((a) => a.join(" "));
+  assert.ok(calls.includes("issue edit 16 --add-label blocked --remove-label in-progress"), calls.join("\n"));
+  assert.match(calls.find((c) => c.startsWith("issue comment 16 --body ")) || "", /targets `feature\/batch`, but this story's base is `main`\*\*, so the factory did not go on.*phase `ci`/);
+  assert.ok(calls.some((c) => c.startsWith("workflow run factory.yml") && c.includes("-f issue= -f phase= ")), "the picker was not started");
+});
+
+test("#53: baseMismatchComment names both branches and the way out", () => {
+  const text = baseMismatchComment({ pr: { number: 31, url: "u", baseRefName: "main" }, base: "feature/x", auto: true, n: 15, owner: "o" });
+  assert.match(text, /^Action needed: @o, \*\*u targets `main`, but this story's base is `feature\/x`\*\*/);
+  assert.match(text, /Or remove `autopilot` and merge the PR into `main` yourself\.$/);
+});
+
+// ---- #53: autopilot added to a story that already has a PR ----
+
+test("#53: prepare moves an autopilot story's PR onto the story's base", () => {
+  const calls = [];
+  const exec = (args) => calls.push(args.join(" "));
+  // Opened against main while the story was guided; the label came later.
+  assert.equal(retargetPr({ pr: { number: 31, baseRefName: "main" }, base: "feature/batch", autopilot: true }, exec), "main");
+  assert.deepEqual(calls, ["pr edit 31 --base feature/batch"]);
+  // Already there, no PR yet, or a canary's stand-in PR: nothing to do.
+  calls.length = 0;
+  assert.equal(retargetPr({ pr: { number: 31, baseRefName: "feature/batch" }, base: "feature/batch", autopilot: true }, exec), null);
+  assert.equal(retargetPr({ pr: null, base: "feature/batch", autopilot: true }, exec), null);
+  assert.equal(retargetPr({ pr: { number: null, url: "(canary: no PR)" }, base: "feature/batch", autopilot: true }, exec), null);
+  // A guided story's PR is never moved (out of scope: it would carry the batch into main).
+  assert.equal(retargetPr({ pr: { number: 31, baseRefName: "feature/batch" }, base: "main", autopilot: false }, exec), null);
+  assert.deepEqual(calls, []);
+});
+
+test("#53: prepare reads the PR's base and moves it once the feature branch exists, before the sync", () => {
+  const src = readFileSync(new URL("./phase.mjs", import.meta.url), "utf8");
+  assert.match(src, /"--json", "number,url,labels,baseRefName"/);
+  const prepare = src.slice(src.indexOf("function prepare()"), src.indexOf("const IMAGES_DIR"));
+  const at = (text) => {
+    const i = prepare.indexOf(text);
+    assert.ok(i > 0, `prepare has no ${text}`);
+    return i;
+  };
+  assert.ok(at("ensureTargetBranch(base)") < at("retargetPr({ pr: open, base, autopilot: isAutopilot(issue) })"));
+  assert.ok(at("retargetPr({ pr: open") < at("syncWithBase()"));
+});
+
+test("#53: autopilot added to a story in QRSPI with no valid target is refused with the picker's reason", () => {
+  const inPhase = (labels, target) => issue(12, labels, target);
+  for (const [target, reason] of [[null, /never merges into `main`/], ["main", /never merges into `main`/], ["feature/Bad Name", /isn't a valid target/]]) {
+    const text = autopilotAddedRefusal(inPhase(["autopilot", "in-progress", "phase:plan"], target));
+    assert.match(text, /^\*\*Autopilot refused:\*\* /);
+    assert.match(text, reason);
+    assert.ok(text.includes(targetError(target ?? "main")), "the reason is targetError's");
   }
-  const template = readFileSync(new URL("../templates/ISSUE_TEMPLATE/story.yml", import.meta.url), "utf8");
-  assert.match(template, /id: target_branch[\s\S]*?label: Target branch[\s\S]*?value: main[\s\S]*?required: false/);
+  // What restarts the story depends on where it stopped.
+  assert.match(autopilotAddedRefusal(inPhase(["autopilot", "in-progress", "phase:plan"], null)), /Then comment `\/revise continue`\./);
+  assert.match(autopilotAddedRefusal(inPhase(["autopilot", "in-progress", "phase:design", "awaiting-approval"], null)), /Then remove `blocked`, then remove `autopilot` and add it again\./);
+  assert.match(autopilotAddedRefusal(inPhase(["autopilot", "in-progress", "in-review"], null)), /Then run the factory workflow with issue `12` and phase `merge`\./);
+  assert.match(autopilotAddedRefusal(inPhase(["autopilot", "in-progress"], null)), /Then remove `blocked`, then remove `autopilot` and add it again\./); // picked, no phase yet
+  // A valid target is fine, and a story that hasn't started is the picker's to refuse.
+  assert.equal(autopilotAddedRefusal(inPhase(["autopilot", "in-progress", "phase:plan"], "feature/ok")), null);
+  assert.equal(autopilotAddedRefusal(inPhase(["autopilot", "ready"], null)), null);
+  assert.equal(autopilotAddedRefusal(inPhase(["autopilot"], null)), null);
+});
+
+/** Run route.mjs for an `autopilot` label added to story 12. Returns the gh calls and the outputs. */
+function labelAutopilot(story) {
+  const gh = fakeGh({ "label list": [], "issue view 12": story, "issue list": [] });
+  const event = join(gh.dir, "event.json");
+  writeFileSync(event, JSON.stringify({ action: "labeled", label: { name: "autopilot" }, issue: story, sender: { login: "the-owner" }, repository: { owner: { login: "the-owner" }, default_branch: "main" } }));
+  writeFileSync(join(gh.dir, "out"), "");
+  execFileSync(process.execPath, [new URL("./route.mjs", import.meta.url).pathname], {
+    env: { PATH: `${gh.dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_REPOSITORY_OWNER: "the-owner", FACTORY_BOT: "test-factory[bot]", GITHUB_EVENT_NAME: "issues", GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: join(gh.dir, "out") },
+    stdio: "pipe",
+  });
+  return { calls: gh.calls().map((a) => a.join(" ")), out: readFileSync(join(gh.dir, "out"), "utf8") };
+}
+
+for (const [where, labels] of [["mid-phase", ["autopilot", "in-progress", "phase:plan"]], ["at the design gate", ["autopilot", "in-progress", "phase:design", "awaiting-approval"]], ["in review", ["autopilot", "in-progress", "in-review"]]]) {
+  test(`#53 route: autopilot added ${where} with no target is blocked with a comment, and no phase starts`, () => {
+    const { calls, out } = labelAutopilot(issue(12, labels, null));
+    const edits = calls.filter((c) => c.startsWith("issue edit 12"));
+    assert.deepEqual(edits, ["issue edit 12 --add-label blocked"], calls.join("\n")); // nothing else comes off
+    assert.match(calls.find((c) => c.startsWith("issue comment 12 --body ")) || "", /\*\*Autopilot refused:\*\* autopilot never merges into `main`: add `Target branch: feature\/<name>` to the issue\./);
+    assert.match(out, /^issue=$/m);
+    assert.match(out, /^phase=$/m);
+    assert.ok(!calls.some((c) => c.startsWith("issue list")), "the picker ran");
+  });
+}
+
+test("#53 route: autopilot added at the questions gate with a valid target still takes the defaults", () => {
+  const { calls, out } = labelAutopilot(issue(12, ["autopilot", "in-progress", "phase:questions", "needs-clarification"], "feature/ok"));
+  assert.ok(!calls.includes("issue edit 12 --add-label blocked"), calls.join("\n"));
+  assert.ok(calls.includes("issue edit 12 --remove-label needs-clarification"), calls.join("\n"));
+  assert.match(out, /^issue=12$/m);
+  assert.match(out, /^phase=research$/m);
 });

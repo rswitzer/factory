@@ -16,6 +16,7 @@ import { finishLog } from "./log-comment.mjs";
 import { syncBatchPr } from "./batch-summary.mjs";
 import { unmetCriteria } from "./check-phase.mjs";
 import {
+  baseMismatchComment,
   CI_MARKER,
   ciBackNotes,
   ciVerdict,
@@ -76,7 +77,16 @@ async function main(n, { waitMinutes = Number(process.env.AUTOMERGE_WAIT_MINUTES
   }
   if (!prs.length) throw new Error(`no open PR for ${branch}`);
   const pr = prs[0];
-  if (pr.baseRefName !== base) throw new Error(`PR #${pr.number} targets ${pr.baseRefName}, not ${base}; refusing to ${auto ? "merge" : "go on"}`);
+  if (pr.baseRefName !== base) {
+    // #53: stop for the owner with the reason, instead of a failed job and a stall comment that says to rerun it.
+    const owner = process.env.GITHUB_REPOSITORY_OWNER || "";
+    editLabels(n, { add: ["blocked"], remove: ["in-progress"] });
+    gh(["issue", "edit", String(n), "--add-assignee", owner]);
+    comment(n, baseMismatchComment({ pr, base, auto, n, owner }));
+    if (!auto) dispatch({}); // as after a second ci failure: a guided story's PR is the owner's now
+    console.log(`PR #${pr.number} targets ${pr.baseRefName}, not ${base}; #${n} is blocked`);
+    return;
+  }
   if (pr.isDraft) throw new Error(`PR #${pr.number} is still a draft; Review has not passed`);
 
   // The owner reran the wait after the watchdog (or a failed ci) stopped the story: it is running again.
