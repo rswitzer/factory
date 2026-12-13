@@ -313,6 +313,57 @@ export function storyBase(issue) {
   return target;
 }
 
+// ---- #53: `autopilot` added to a story that is already in QRSPI ----
+
+/**
+ * Move an autopilot story's open PR onto the story's base. The draft PR is opened after Questions,
+ * against the base the story had then: the default branch if `autopilot` was added later. Every
+ * later phase syncs with the feature branch, and the merge job refuses a PR on another base.
+ * Only autopilot stories are moved: a guided story's PR on a feature branch (the label came off)
+ * would carry the whole batch into the default branch, so that case is the owner's.
+ * `pr`: { number, baseRefName } or null. `exec(args)` runs gh. Returns the old base, or null when nothing moved.
+ */
+export function retargetPr({ pr, base, autopilot }, exec = gh) {
+  if (!autopilot || !pr?.number || !pr.baseRefName || pr.baseRefName === base) return null;
+  exec(["pr", "edit", String(pr.number), "--base", base]);
+  return pr.baseRefName;
+}
+
+/**
+ * The comment when `autopilot` is added to a story already in QRSPI whose `Target branch` can't
+ * take an autopilot merge (missing, the default branch or malformed), or null when the label is fine.
+ * A story that hasn't started is the picker's to refuse (route.mjs `pick`); this one would otherwise
+ * crash in `storyBase` at its next phase with no comment. The reason is the picker's (`targetError`).
+ */
+export function autopilotAddedRefusal(issue) {
+  const labels = labelNames(issue);
+  const phase = currentPhase(issue);
+  if (!phase && !labels.includes("in-progress") && !labels.includes("in-review")) return null;
+  const err = targetError(parseTargetBranch(issue.body));
+  if (!err) return null;
+  // What starts the story again depends on where it stopped.
+  const atGate = labels.includes("needs-clarification") || labels.includes("awaiting-approval");
+  const next =
+    phase && !atGate
+      ? "comment `/revise continue`" // reruns the phase the story is in and takes `blocked` off
+      : !phase && labels.includes("in-review")
+        ? `run the factory workflow with issue \`${issue.number}\` and phase \`merge\`` // the wait for ci has no phase label
+        : "remove `blocked`, then remove `autopilot` and add it again"; // at a gate (or picked a moment ago): the label event moves it on
+  return `**Autopilot refused:** ${err}. Then ${next}. Or remove \`autopilot\` and \`blocked\` to carry on without it.`;
+}
+
+/**
+ * The merge job's comment when the story's PR is on another base than the story's. `prepare` moves an
+ * autopilot story's PR (retargetPr), so this is a label added once the story was already `in-review`,
+ * or one taken off: the PR passed `ci` against the other branch, so the owner decides, not the factory.
+ */
+export function baseMismatchComment({ pr, base, auto, n, owner }) {
+  const fix = auto
+    ? `Change the PR's base to \`${base}\` (\`gh pr edit ${pr.number} --base ${base}\`), let \`ci\` pass on it, then run the factory workflow with issue \`${n}\` and phase \`merge\`. Or remove \`autopilot\` and merge the PR into \`${pr.baseRefName}\` yourself.`
+    : `Change the PR's base to \`${base}\` (\`gh pr edit ${pr.number} --base ${base}\`), then run the factory workflow with issue \`${n}\` and phase \`ci\`.`;
+  return `Action needed: @${owner}, **${pr.url} targets \`${pr.baseRefName}\`, but this story's base is \`${base}\`**, so the factory did not ${auto ? "merge it" : "go on"} and the story is \`blocked\`. ${fix}`;
+}
+
 /**
  * Create the feature branch from the head of the default branch if it doesn't exist (S-40).
  * `api(args)` runs `gh api` and returns its output; a missing ref throws (404).
