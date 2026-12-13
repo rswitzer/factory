@@ -33,6 +33,7 @@ export const LABELS = {
   "escaped-defect": ["ff004d", "A problem that got past the factory's checks (S-45); see the template"],
   "do-not-merge": ["ff004d", "Story PR still in QRSPI; review the notes, but don't merge yet"],
   "ready-to-merge": ["00e436", "Implement finished; review, approve and merge"],
+  "factory-minutes": ["ffa300", "The factory's Actions minutes warning (#30); not a story"],
   autopilot: ["ff77a8", "Skip the reviewer gates and merge into the story's feature branch (never main) after ci passes"],
   "phase:questions": ["c2c3c7", "QRSPI: Questions"],
   "phase:research": ["c2c3c7", "QRSPI: Research"],
