@@ -56,7 +56,9 @@ test("AC-3: Implement never gets the run-ahead lane, so two Implement runs can't
 
 test("wiring: advance logs every run and asks for a run-ahead pick at the gates; merges add the summary", () => {
   const phase = read("./phase.mjs");
-  assert.match(phase, /logRun\(n, rowFromEnv\(process\.env/);
+  // #34: the row is built once, then logged and read for the denial line.
+  assert.match(phase, /const row = rowFromEnv\(process\.env/);
+  assert.match(phase, /logRun\(n, row\)/);
   assert.match(phase, /add: \["awaiting-approval"\] \}\);\n\s+dispatch\(\{\}\);/);
   assert.match(read("../.github/workflows/factory.yml"), /EXECUTION_FILE: \$\{\{ steps\.claude\.outputs\.execution_file \}\}/);
   assert.match(read("./automerge.mjs"), /finishLog\(n\)/);

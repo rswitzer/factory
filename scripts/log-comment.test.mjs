@@ -3,7 +3,7 @@ import "./test-env.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { finishLog, LOG_MARKER, logRun, parseLog, renderLog, rowFromEnv, summarize, usageFrom } from "./log-comment.mjs";
+import { denialNote, finishLog, LOG_MARKER, logRun, parseLog, renderLog, rowFromEnv, summarize, usageFrom } from "./log-comment.mjs";
 
 const fixture = (f) => new URL(`./fixtures/log/${f}`, import.meta.url).pathname;
 const row = (over = {}) => ({ phase: "questions", slice: "", attempt: 1, ok: true, minutes: 3.2, model: "sonnet", usage: { turns: 10, input: 5000, output: 900 }, runUrl: "https://x/runs/1", ...over });
@@ -26,9 +26,9 @@ function fakeApi(initial = []) {
 }
 
 test("usageFrom: turns and tokens (cache reads count as input) from the result message; null when not reported", () => {
-  assert.deepEqual(usageFrom(readFileSync(fixture("transcript.json"), "utf8")), { turns: 23, input: 90200, output: 15400, cost: null });
+  assert.deepEqual(usageFrom(readFileSync(fixture("transcript.json"), "utf8")), { turns: 23, input: 90200, output: 15400, cost: null, denials: null });
   // The shape the Claude Code action actually reports: turns and cost, no token counts (a real Plan run, 2026-11-28).
-  assert.deepEqual(usageFrom(readFileSync(fixture("action-result.json"), "utf8")), { turns: 7, input: null, output: null, cost: 0.0998879 });
+  assert.deepEqual(usageFrom(readFileSync(fixture("action-result.json"), "utf8")), { turns: 7, input: null, output: null, cost: 0.0998879, denials: 2 });
   assert.equal(usageFrom(readFileSync(fixture("no-usage.json"), "utf8")), null);
   assert.equal(usageFrom("not json"), null);
 });
@@ -72,6 +72,21 @@ test("finishLog does nothing when a story has no log; rowFromEnv reads the workf
     { FACTORY_CLAUDE_START: "1000", EXECUTION_FILE: fixture("transcript.json"), MODEL: "opus", SLICE: "2", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "5" },
     { phase: "implement", attempt: 1, ok: true, now: 1000_000 + 6 * 60000 },
   );
-  assert.deepEqual(r, { phase: "implement", slice: "2", attempt: 1, ok: true, minutes: 6, model: "opus", usage: { turns: 23, input: 90200, output: 15400, cost: null }, runUrl: "https://github.com/o/r/actions/runs/5" });
+  assert.deepEqual(r, { phase: "implement", slice: "2", attempt: 1, ok: true, minutes: 6, model: "opus", usage: { turns: 23, input: 90200, output: 15400, cost: null, denials: null }, runUrl: "https://github.com/o/r/actions/runs/5" });
   assert.match(renderLog({ rows: [], summary: null }), /^<!-- factory-log -->\n## Factory log/);
+});
+
+test("#34: the log row records turns and denied tool calls; 10 or more denials add a comment line", () => {
+  const usage = usageFrom(readFileSync(fixture("turn-limit.json"), "utf8"));
+  assert.equal(usage.turns, 87);
+  assert.equal(usage.denials, 15);
+  // Some results list the denials instead of counting them.
+  assert.equal(usageFrom(JSON.stringify([{ type: "result", subtype: "success", num_turns: 3, permission_denials: [{}, {}] }])).denials, 2);
+  const f = fakeApi();
+  logRun(7, row({ phase: "implement", slice: "2", ok: false, usage }), f);
+  assert.match(f.comments[0].body, /\| 1 \| implement \(slice 2\) \| 1 \| failed \|[^\n]*\| 87 \(15 denied\) \|/);
+  assert.equal(parseLog(f.comments[0].body).rows[0].usage.denials, 15);
+  assert.equal(denialNote(usage), "Claude was denied 15 tool calls; check `allowedTools`.");
+  assert.equal(denialNote({ denials: 9 }), "");
+  assert.equal(denialNote(null), "");
 });
