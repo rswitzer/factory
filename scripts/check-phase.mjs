@@ -77,7 +77,7 @@ const REF = { test: (l) => (REF_CACHE ??= refPattern(loadConfig().fileExtensions
  *     redo: the slice was already done and this is a fix round,
  *     checks: [{ name, ok, output }] for the commands the workflow ran (checkpoint, full gate) }
  */
-export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, slice = null, allowWorkflows = process.env.ALLOW_WORKFLOWS === "1", prOnlyChecks = null }) {
+export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, protectedFiles = changedFiles, slice = null, allowWorkflows = process.env.ALLOW_WORKFLOWS === "1", prOnlyChecks = null }) {
   const errors = [];
   const result = { phase, ok: false, errors, questionsForReviewer: "" };
   const dir = `docs/qrspi/${issueNumber}`;
@@ -92,7 +92,9 @@ export function checkPhase({ phase, issueNumber, criteria, read, changedFiles, s
 
   // Guardrails on what each phase may change (relative to the base branch).
   // S-56: an allow:workflows story's Implement may change the project's own workflows.
-  const workflowEdits = changedFiles.filter((f) => f.startsWith(".github/") && !(allowWorkflows && phase === "implement" && isOpenWorkflow(f)));
+  // #51: `protectedFiles` is the branch's whole list (the rule before #51), so this rule didn't change
+  // when the scope rule below narrowed to the phase's own run.
+  const workflowEdits = protectedFiles.filter((f) => f.startsWith(".github/") && !(allowWorkflows && phase === "implement" && isOpenWorkflow(f)));
   if (workflowEdits.length) errors.push(`the factory must not change .github/: ${workflowEdits.join(", ")}`);
   if (phase !== "implement") {
     const outside = changedFiles.filter((f) => !f.startsWith(`${dir}/`));

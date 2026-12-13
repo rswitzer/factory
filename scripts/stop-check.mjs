@@ -6,6 +6,7 @@
 // Only acts when FACTORY_RUN=1. Lets the stop through after MAX_SEND_BACKS send-backs, or once the
 // Claude step has run LIMIT_MINUTES, so the after-run check and retry take over.
 // Reads: ISSUE, SLICE, STORY_BASE (set by prepare, S-40) or BASE_BRANCH, RUNNER_TEMP, FACTORY_CLAUDE_START (epoch seconds),
+// PHASE_START (#51: the commit this phase's run started at, from prepare; the scope rule counts from it),
 // FACTORY_STOP_MINUTES (#29: Claude's limit minus a margin; LIMIT_MINUTES when unset).
 // #29: `stopCheckpoint` in factory.config.json replaces the slice checkpoint here, so a slow UI suite
 // runs once, in the check after the Claude step, instead of eating Claude's budget on every send-back.
@@ -27,7 +28,7 @@ export const LIMIT_MINUTES = 25;
  * epoch seconds (startedAt may be missing).
  * Returns `{ allow: true, why }` or `{ allow: false, reason, why }`.
  */
-export function decideStop({ phase, n, criteria, git, run, read, state, now, startedAt, slice, branch, base, limitMinutes = LIMIT_MINUTES, checkpointOverride = "" }) {
+export function decideStop({ phase, n, criteria, git, run, read, state, now, startedAt, slice, branch, base, start = "", limitMinutes = LIMIT_MINUTES, checkpointOverride = "" }) {
   const sendBacks = state?.sendBacks || 0;
   if (sendBacks >= MAX_SEND_BACKS) return { allow: true, why: `${sendBacks} send-backs already; the after-run check decides` };
   if (startedAt && now - startedAt > limitMinutes * 60) {
@@ -61,7 +62,9 @@ export function decideStop({ phase, n, criteria, git, run, read, state, now, sta
     issueNumber: n,
     criteria,
     read,
-    changedFiles: scopedChangedFiles({ phase, n, base, git }),
+    // #51: the same two lists `phase.mjs verify` uses.
+    changedFiles: scopedChangedFiles({ phase, n, base, git, start }),
+    protectedFiles: scopedChangedFiles({ phase, n, base, git }),
     slice:
       phase === "implement"
         ? sliceEvidence({ n, dir, slice, progress, structureMd: read(`${dir}/structure.md`), git, run, install: false, checkpointOverride })
@@ -142,6 +145,7 @@ export function main({ argv = process.argv.slice(2), env = process.env, cwd = pr
       slice: env.SLICE,
       branch: git(["rev-parse", "--abbrev-ref", "HEAD"]),
       base: `origin/${env.STORY_BASE || env.BASE_BRANCH || "main"}`,
+      start: env.PHASE_START || "",
     });
     log(`${decision.allow ? "allowing the stop" : "sending back"}: ${decision.why}`);
     if (!decision.allow) log(decision.reason.replaceAll("\n", "\n    "));

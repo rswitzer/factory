@@ -481,9 +481,10 @@ export function recordDispatch(n, record, { api = ghJson, run = gh, bot = FACTOR
 /**
  * Start a factory run. With no issue, the run picks the next story. `slice` is for Implement only.
  * `replayed`: the watchdog is starting a dropped dispatch again (#37); kept in the record, not sent to the run.
+ * `start`: the commit the phase's first attempt started at (#51), for a retry's scope rule; record only.
  */
-export function dispatch({ issue = "", phase = "", attempt = 1, notes = "", slice = "", model = "", replayed = false } = {}) {
-  if (issue && phase) recordDispatch(issue, { phase, attempt, notes, slice, model, at: new Date().toISOString(), ...(replayed ? { replayed: true } : {}) });
+export function dispatch({ issue = "", phase = "", attempt = 1, notes = "", slice = "", model = "", replayed = false, start = "" } = {}) {
+  if (issue && phase) recordDispatch(issue, { phase, attempt, notes, slice, model, at: new Date().toISOString(), ...(replayed ? { replayed: true } : {}), ...(start ? { start } : {}) });
   gh([
     "workflow", "run", "factory.yml",
     "--ref", process.env.DEFAULT_BRANCH || "main",

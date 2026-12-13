@@ -21,10 +21,24 @@ export function runCheck(name, command, { cwd } = {}) {
   return { name, command, ok: r.status === 0, counts: parseCounts(output), output: r.status === 0 ? "" : "```\n" + tail + "\n```" };
 }
 
-/** Files the phase's scope rule sees: the story's non-merge commits since the base (see scope.mjs). */
-export function scopedChangedFiles({ phase, n, base, git }) {
-  const log = git(["log", "--no-merges", "--name-only", "--format=%x00%s", `${base}..HEAD`]);
-  return phaseScopedFiles({ phase, n, commits: parseNameOnlyLog(log) });
+/**
+ * Files the phase's scope rule sees (see scope.mjs): the story's non-merge commits since the base,
+ * or, for a phase other than Implement whose run started at `start` (#51), only the commits since then.
+ * A `start` that isn't in the branch's history (it was rewritten) is ignored.
+ */
+export function scopedChangedFiles({ phase, n, base, git, start = "" }) {
+  const commitsIn = (...range) => parseNameOnlyLog(git(["log", "--no-merges", "--name-only", "--format=%x00%s", ...range]));
+  let runCommits = null;
+  if (phase !== "implement" && start) {
+    try {
+      git(["merge-base", "--is-ancestor", start, "HEAD"]);
+      // Not the base's own commits: a retry's prepare merges the base in after `start`.
+      runCommits = commitsIn(`${start}..HEAD`, `^${base}`);
+    } catch {
+      runCommits = null;
+    }
+  }
+  return phaseScopedFiles({ phase, n, commits: runCommits ? [] : commitsIn(`${base}..HEAD`), runCommits });
 }
 
 /**
