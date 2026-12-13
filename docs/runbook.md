@@ -49,18 +49,20 @@ gh workflow run factory.yml -f issue=<n> -f phase=<questions|research|design|str
 - **Release the lock entirely** (give up on the story for now): remove `in-progress`, `blocked` and the `phase:*` label, then `gh workflow run factory.yml` to let the next story start.
 
 ## A phase ran out of time
-A phase run has three time limits, set in the project's `.github/factory.config.json` under `limits` (#29):
+A phase run has three time limits and a turn limit, set in the project's `.github/factory.config.json` under `limits` (#29, #34):
 
 | Limit | Default | What the story comment says when it's hit |
 |---|---|---|
 | `claudeMinutes`: the Claude step | 45 | "the Claude step hit its N-minute limit before it finished" |
 | `checkMinutes`: the artifact checks after Claude | 20 | "the artifact checks didn't finish: they hit their N-minute limit or were cancelled" |
 | `jobMinutes`: the whole job (at least `claudeMinutes` + 25) | 75 | nothing: the job is cancelled, "Advance the story" doesn't run, and the watchdog marks the story `blocked` |
+| `maxTurns`: Claude's turns (20 to 500) | 120 | "the Claude step went over its N-turn limit (Claude itself reported success)" when Claude finished but used too many turns |
 
 The Stop hook stops sending work back 5 minutes before `claudeMinutes`, so the agent's work is pushed before the step is killed. Each failure is retried like any other, up to 3 attempts.
 
 - **Slow UI tests use up Claude's time.** Set `stopCheckpoint` to the checkpoint without the UI suite. The hook runs that; the check after Claude still runs the full checkpoint.
 - **The checks after Claude take 15 minutes on every slice.** The slice checkpoints run the whole UI suite. List its command in `prOnlyChecks` (`["npm run test:ui"]`). New stories then run only targeted specs in their slices, and the whole suite runs once, in `ci` on the PR. Stories already past Plan keep their old checkpoints.
+- **"went over its N-turn limit".** The Stop hook's send-backs and denied tool calls count as turns, so a slice sent back once or twice can go over while on track. The story's log comment shows the turns of each run, with denied calls beside them. If the comment also says "Claude was denied N tool calls; check `allowedTools`", the agent is wasting turns on tools it can't use: fix that first. Otherwise raise `maxTurns`.
 - **"port … is already used" in the checks.** A session killed at its limit left a test server running. List the port in `testPorts` and the workflow frees it before the checks.
 - **Code is green but the story is `blocked`.** Run `ci` on the story branch by hand (`gh workflow run ci.yml --ref story/<n>-…`). If it passes, the failures were the limits: rerun the phase with notes saying the work is done, e.g. `gh workflow run factory.yml -f issue=<n> -f phase=implement -f slice=<k> -f attempt=1 -f notes="…"`.
 

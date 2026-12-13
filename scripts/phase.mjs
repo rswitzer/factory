@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkPhase, contradictionComment } from "./check-phase.mjs";
-import { logRun, rowFromEnv } from "./log-comment.mjs";
+import { denialNote, logRun, rowFromEnv } from "./log-comment.mjs";
 import { backNotes, decideReview, REVIEW_MARKER } from "./decide-review.mjs";
 import { LABEL, labelGrantedByOwner } from "./allow-workflows.mjs";
 import { CONTEXT_PATH, fullGate, loadConfig, readProjectFile } from "./config.mjs";
@@ -38,6 +38,7 @@ import {
   wrapUntrusted,
   fallbackModel,
   claudeOutcomeError,
+  resultFrom,
   noCheckResultError,
   modelLine,
   parseCriteria,
@@ -368,10 +369,14 @@ function verify() {
         checks: slice.checks,
       });
     }
+    // #34: the transcript's result says whether the run went over its turn limit.
+    const exec = process.env.EXECUTION_FILE;
     const claudeError = claudeOutcomeError({
       outcome: process.env.CLAUDE_OUTCOME,
       startedAt: Number(process.env.FACTORY_CLAUDE_START) || 0,
       limitMinutes: Number(process.env.FACTORY_CLAUDE_MINUTES) || 0,
+      result: exec && existsSync(exec) ? resultFrom(readFileSync(exec, "utf8")) : null,
+      maxTurns: Number(process.env.FACTORY_MAX_TURNS) || 0,
     });
     if (claudeError) {
       result.errors.unshift(claudeError);
@@ -432,18 +437,19 @@ function lockHolder(self) {
 }
 
 function advance() {
-  // Every comment names the model this run used (S-41).
-  const line = modelLine({ model: process.env.MODEL, effort: process.env.EFFORT });
-  const say = (body) => comment(n, line ? `${body}\n\n${line}` : body);
   // A model override (the default-model fallback below) sticks for this phase's retries.
   const keepModel = process.env.FACTORY_MODEL || "";
   const result = existsSync(RESULT_FILE) ? JSON.parse(readFileSync(RESULT_FILE, "utf8")) : { ok: false, errors: [noCheckResultError(Number(process.env.FACTORY_CHECK_MINUTES) || 0)] };
   const runUrl = `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  const row = rowFromEnv(process.env, { phase, attempt, ok: !!result.ok });
   try {
-    logRun(n, rowFromEnv(process.env, { phase, attempt, ok: !!result.ok })); // S-55: the story's log comment
+    logRun(n, row); // S-55: the story's log comment
   } catch (e) {
     console.log(`log comment for #${n} not updated: ${e.message}`);
   }
+  // Every comment names the model this run used (S-41), and #34: many denied tool calls.
+  const tail = [denialNote(row.usage), modelLine({ model: process.env.MODEL, effort: process.env.EFFORT })].filter(Boolean).join("\n");
+  const say = (body) => comment(n, tail ? `${body}\n\n${tail}` : body);
 
   if (!result.ok) {
     const list = result.errors.map((e) => `- ${e}`).join("\n");

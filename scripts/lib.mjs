@@ -227,12 +227,48 @@ export function fallbackModel({ outcome = "", model = "", defaultModel = "" } = 
 
 // ---- #29: say which time limit a run hit ----
 
+/** The last `result` message in a Claude transcript (the action's execution file), or null. */
+export function resultFrom(transcript) {
+  let data;
+  try {
+    data = typeof transcript === "string" ? JSON.parse(transcript) : transcript;
+  } catch {
+    return null;
+  }
+  return (Array.isArray(data) ? data : [data]).filter((m) => m && m.type === "result").pop() || null;
+}
+
+// The action's error when Claude finished but used too many turns (blog #177, run 46311867512):
+// "Claude reported a successful result after 87 turns, exceeding the configured maximum of 80".
+const TURN_LIMIT_TEXT = /after (\d+) turns, exceeding the configured maximum of (\d+)/i;
+
+/**
+ * #34: whether a run went over its turn limit, from the transcript's result message or the action's
+ * error text. Returns { limit, turns, reportedSuccess } or null. The Stop hook's send-backs and
+ * denied tool calls count as turns, so a run can do its work and still go over.
+ */
+export function turnLimitHit({ result = null, maxTurns = 0, errorText = "" } = {}) {
+  const m = TURN_LIMIT_TEXT.exec(errorText || "");
+  if (m) return { limit: Number(m[2]), turns: Number(m[1]), reportedSuccess: /successful result/i.test(errorText) };
+  if (!result) return null;
+  const turns = Number(result.num_turns) || 0;
+  if (result.subtype === "error_max_turns") return { limit: maxTurns || turns, turns, reportedSuccess: false };
+  if (result.subtype === "success" && maxTurns && turns > maxTurns) return { limit: maxTurns, turns, reportedSuccess: true };
+  return null;
+}
+
 /**
  * The first error line for a Claude step that didn't succeed. `startedAt` and `now` are epoch
  * seconds; a run that used (nearly) all of `limitMinutes` hit the limit rather than failing.
+ * #34: `result`, `maxTurns` and `errorText` name a run that went over its turn limit instead.
  */
-export function claudeOutcomeError({ outcome = "", startedAt = 0, now = Date.now() / 1000, limitMinutes = 0 } = {}) {
+export function claudeOutcomeError({ outcome = "", startedAt = 0, now = Date.now() / 1000, limitMinutes = 0, result = null, maxTurns = 0, errorText = "" } = {}) {
   if (!outcome || outcome === "success") return "";
+  const turns = turnLimitHit({ result, maxTurns, errorText });
+  if (turns) {
+    const why = turns.reportedSuccess ? " (Claude itself reported success)" : "";
+    return `the Claude step went over its ${turns.limit}-turn limit${why}, after ${turns.turns} turns; raise \`limits.maxTurns\` in factory.config.json if this keeps happening`;
+  }
   if (limitMinutes && startedAt && now - startedAt >= limitMinutes * 60 - 60) {
     return `the Claude step hit its ${limitMinutes}-minute limit before it finished (raise \`limits.claudeMinutes\` in factory.config.json if this keeps happening)`;
   }
