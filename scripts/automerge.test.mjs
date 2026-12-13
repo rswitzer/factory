@@ -202,6 +202,14 @@ test("the owner merged the PR during the wait, before the story closed: still no
   assert.ok(!calls.some((c) => /^(issue edit|issue comment|workflow run)/.test(c)), calls.join("\n"));
 });
 
+test("#52: the owner merged an autopilot story's PR during the wait: the job ends quietly, the router finishes the story", () => {
+  const responses = { "issue view 33": story(33, ["in-progress", "in-review", "autopilot"], "feature/batch"), "pr list --head": pr("feature/batch"), "api -H Accept: application/vnd.github.raw": impl, "run list": ciRun("success") };
+  const calls = wait(fakeGh({ ...responses, "pr view 30 --json state": { state: "MERGED" } }), 33);
+  assert.ok(!calls.some((c) => /^(issue edit|issue comment|issue close|workflow run|pr merge)/.test(c)), calls.join("\n"));
+  // A PR closed without merging leaves an open autopilot story with nothing to merge: still an error.
+  assert.throws(() => wait(fakeGh({ ...responses, "pr view 30 --json state": { state: "CLOSED" } }), 33), /PR #30 was closed during the wait, but #33 is still open/);
+});
+
 test("rerun after the watchdog blocked a dead wait: blocked comes off", () => {
   const gh = fakeGh({ "issue view 32": story(32, ["in-progress", "in-review", "blocked"]), "pr list --head": pr("main"), "run list": ciRun("success") });
   const calls = wait(gh, 32);
