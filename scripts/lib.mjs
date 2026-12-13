@@ -659,6 +659,7 @@ export function hashText(text) {
  * Returns the progress to use for this run and whether it changed (so the caller commits it).
  *   planHash: plan.md it was made for (a new plan starts over); slices: total;
  *   done: finished slice numbers; current: the slice being worked; start: commit the current slice began at.
+ * With no `slice`, the run is the lowest slice not done, or the last slice (a fix round) when all are done.
  */
 export function startSlice(progress, { planHash, total, head, slice }) {
   let p = progress;
@@ -667,7 +668,9 @@ export function startSlice(progress, { planHash, total, head, slice }) {
     p = { planHash, slices: total, done: [], current: null, start: null };
     changed = true;
   }
-  const k = slice ? Number(slice) : nextSlice(p);
+  // #50: `/revise` names no slice. With every slice done the story is in a fix round (Review or ci
+  // sent it back), so the rerun is the last slice again, as the send-back's own dispatch asks for.
+  const k = slice ? Number(slice) : (nextSlice(p) ?? total);
   if (!k || k < 1 || k > total) throw new Error(`no slice to run (requested ${slice || "next"}, ${p.done.length} of ${total} done)`);
   if (p.current !== k) {
     p = { ...p, current: k, start: head };
@@ -675,6 +678,13 @@ export function startSlice(progress, { planHash, total, head, slice }) {
   }
   return { progress: p, slice: k, changed };
 }
+
+/**
+ * #50: the line Implement's prompt gets when the slice in this run was already done (a fix round).
+ * Review's and ci's send-backs say this in their notes; a `/revise` carries only the owner's words.
+ */
+export const fixRoundBrief = (n, k) =>
+  `Slice ${k} was already done: this run is a fix round. Its steps below are committed, so don't redo them. Fix what the notes for this run say, commit each fix as "#${n} step <k>: fix <summary>" (the step it belongs to), update the slice's entry in implementation.md, run the checkpoint once, then push and stop.`;
 
 /** The lowest slice not yet done, or null when all are done. */
 export function nextSlice(progress) {
