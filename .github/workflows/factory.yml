@@ -100,7 +100,7 @@ jobs:
     steps:
       # S-53: egress monitoring (audit mode; block mode is S-58).
       - name: Harden the runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
@@ -129,7 +129,7 @@ jobs:
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
@@ -193,7 +193,7 @@ jobs:
     steps:
       # S-53: egress monitoring (audit mode; block mode is S-58).
       - name: Harden the runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
@@ -222,7 +222,7 @@ jobs:
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
@@ -236,7 +236,7 @@ jobs:
       - name: Mint the agent's App token
         if: steps.pause.outputs.paused != 'true'
         id: agent-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
@@ -287,7 +287,7 @@ jobs:
       - name: Mint the workflows App token
         if: steps.pause.outputs.paused != 'true' && (steps.prep.outputs.allow_workflows == 'true')
         id: wf-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ inputs.wf_app_id }}
           private-key: ${{ secrets.FACTORY_WF_APP_PRIVATE_KEY }}
@@ -334,7 +334,7 @@ jobs:
       - name: Claude works the phase
         if: steps.pause.outputs.paused != 'true'
         id: claude
-        uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19 # v1.0.295
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         # #29: limits.claudeMinutes from the project's factory.config.json; #34: --max-turns is limits.maxTurns.
         timeout-minutes: ${{ fromJSON(needs.route.outputs.claude_minutes || '45') }}
         continue-on-error: true
@@ -512,7 +512,7 @@ jobs:
     steps:
       # S-53: egress monitoring (audit mode; block mode is S-58).
       - name: Harden the runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
@@ -541,7 +541,7 @@ jobs:
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
@@ -570,7 +570,7 @@ jobs:
     steps:
       # S-53: egress monitoring (audit mode; block mode is S-58).
       - name: Harden the runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       # The factory's scripts run on the Node version they are tested on (.nvmrc), never the runner
@@ -599,7 +599,7 @@ jobs:
       - name: Mint the factory App token
         if: steps.pause.outputs.paused != 'true'
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
